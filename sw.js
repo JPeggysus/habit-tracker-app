@@ -1,6 +1,6 @@
 // Use a new cache version whenever the app shell changes.
 const prefix = 'habit-tracker-shell:';
-const cacheName = prefix + '3';
+const cacheName = prefix + '4';
 const assets = [
   './', './index.html', './styles.css', './app.js', './model.js',
   './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'

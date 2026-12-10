@@ -1,5 +1,5 @@
 export const storageKey = 'habit-tracker.data';
-export const emptyData = () => ({ version: 3, habits: [], groups: [], journal: {}, notes: '', theme: 'system' });
+export const emptyData = () => ({ version: 4, habits: [], groups: [], ungroupedIndex: 0, journal: {}, notes: '', theme: 'system' });
 
 export function dateKey(date) {
   return [String(date.getFullYear()).padStart(4, '0'), date.getMonth() + 1, date.getDate()]
@@ -78,7 +78,7 @@ function isObject(value) {
 
 export function parseData(raw) {
   const value = JSON.parse(raw);
-  if (!isObject(value) || ![1, 2, 3].includes(value.version) || !Array.isArray(value.habits) ||
+  if (!isObject(value) || ![1, 2, 3, 4].includes(value.version) || !Array.isArray(value.habits) ||
       !isObject(value.journal) || (value.version >= 2 && typeof value.notes !== 'string') || !['system', 'light', 'dark'].includes(value.theme)) {
     throw new Error('This file is not a supported Habit Tracker backup.');
   }
@@ -86,6 +86,11 @@ export function parseData(raw) {
   const legacyGroups = value.version < 3;
   if (legacyGroups) value.groups = [];
   if (!Array.isArray(value.groups)) throw new Error('The backup contains invalid habit groups.');
+  if (value.version < 4) value.ungroupedIndex = 0;
+  if (!Number.isInteger(value.ungroupedIndex) ||
+      value.ungroupedIndex < 0 || value.ungroupedIndex > value.groups.length) {
+    throw new Error('The backup contains an invalid group order.');
+  }
   const groupIds = new Set();
   for (const group of value.groups) {
     if (!isObject(group) || typeof group.id !== 'string' || !group.id || groupIds.has(group.id) ||
@@ -115,8 +120,8 @@ export function parseData(raw) {
     for (const habit of value.habits) habit.tracking = 'check';
   }
   if (legacyGroups) {
-    value.version = 3;
     for (const habit of value.habits) habit.groupId = null;
   }
+  value.version = 4;
   return value;
 }

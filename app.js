@@ -69,9 +69,14 @@ function segments(group, items, active) {
       (action === active) + '">' + label + '</button>').join('') + '</div>';
 }
 
+function orderedGroups(state) {
+  const groups = [...state.groups];
+  groups.splice(state.ungroupedIndex, 0, { id: null, name: 'Ungrouped' });
+  return groups;
+}
+
 function habitSections(habits) {
-  const sections = [{ id: null, name: 'Ungrouped', habits: [] },
-    ...data.groups.map(group => ({ ...group, habits: [] }))];
+  const sections = orderedGroups(data).map(group => ({ ...group, habits: [] }));
   const byId = new Map(sections.map(section => [section.id, section]));
   habits.forEach(habit => byId.get(habit.groupId).habits.push(habit));
   return sections;
@@ -268,26 +273,26 @@ function openDialog(title, content) {
 
 function orderButtons(item, index, total, prefix = '') {
   return ['up', 'down'].map((direction, offset) => `<button class="icon"
-    data-action="${prefix}${direction}" data-id="${escapeText(item.id)}"
+    data-action="${prefix}${direction}" data-id="${escapeText(item.id ?? '')}"
     aria-label="${escapeText('Move ' + (prefix ? 'group ' : '') + item.name + ' ' + direction)}"
     ${index === (offset === 0 ? 0 : total - 1) ? 'disabled' : ''}>${offset === 0 ? '↑' : '↓'}</button>`).join('');
 }
 
 function renderManager(previousButton) {
   const list = data.habits.filter(habit => habit.archived === showArchived);
-  const sections = habitSections(list).filter(section => section.habits.length || (!showArchived && section.id));
+  const sections = habitSections(list).filter(section => section.habits.length || (!showArchived && data.groups.length));
   openDialog('Manage habits', `
     <div class="manager-toolbar">
       ${segments('Habit status', [['active', 'Active'], ['archived', 'Archived']], showArchived ? 'archived' : 'active')}
       ${showArchived ? '' : '<button class="secondary" data-action="add-group">＋ Add group</button>'}
     </div>
     <div class="manage-list">
-      ${sections.map(section => `<section class="manage-section">
+      ${sections.map((section, index) => `<section class="manage-section">
         ${data.groups.length ? `<div class="manage-row manage-group">
           ${section.id && !showArchived ? `<button class="row-name" data-action="edit-group" data-id="${escapeText(section.id)}"
-            aria-label="${escapeText('Edit group ' + section.name)}"><span>${escapeText(section.name)}</span></button>
-            ${orderButtons(section, data.groups.findIndex(group => group.id === section.id), data.groups.length, 'group-')}`
+            aria-label="${escapeText('Edit group ' + section.name)}"><span>${escapeText(section.name)}</span></button>`
             : `<h3>${escapeText(section.name)}</h3>`}
+          ${showArchived ? '' : orderButtons(section, index, sections.length, 'group-')}
         </div>` : ''}
         ${section.habits.map((habit, index) => `<div class="manage-row"><button class="row-name"
           data-action="edit" data-id="${escapeText(habit.id)}">${dot(index)}<span>${escapeText(habit.name)}</span></button>
@@ -299,7 +304,7 @@ function renderManager(previousButton) {
   if (previousButton) {
     const { id, action } = previousButton.dataset;
     const buttons = [...dialog.querySelectorAll('button[data-id]')].filter(button => button.dataset.id === id);
-    (buttons.find(button => button.dataset.action === action && !button.disabled) ?? buttons[0])?.focus();
+    (buttons.find(button => button.dataset.action === action && !button.disabled) ?? buttons.find(button => !button.disabled))?.focus();
   }
 }
 
@@ -336,9 +341,8 @@ function editHabit(habit, fromManager) {
       </select>`}
       ${data.groups.length ? `<label for="habit-group">Group</label>
       <select id="habit-group" name="group">
-        <option value="">Ungrouped</option>
-        ${data.groups.map(group => `<option value="${escapeText(group.id)}"
-          ${group.id === habit?.groupId ? 'selected' : ''}>${escapeText(group.name)}</option>`).join('')}
+        ${orderedGroups(data).map(group => `<option value="${escapeText(group.id ?? '')}"
+          ${group.id === (habit?.groupId ?? null) ? 'selected' : ''}>${escapeText(group.name)}</option>`).join('')}
       </select>` : ''}
       <div class="actions"><button class="primary" type="submit">${habit ? (data.groups.length ? 'Save habit' : 'Save name') : 'Add habit'}</button>
       ${habit ? `<button class="secondary" type="button" data-action="archive" data-id="${escapeText(habit.id)}">${habit.archived ? 'Unarchive' : 'Archive'}</button>
@@ -396,16 +400,21 @@ document.body.addEventListener('click', async event => {
       return;
     case 'remove-group':
       if (save(next => {
-        next.groups = next.groups.filter(group => group.id !== id);
+        const index = next.groups.findIndex(group => group.id === id);
+        if (index === -1) return;
+        next.groups.splice(index, 1);
+        if (index < next.ungroupedIndex) next.ungroupedIndex--;
         for (const habit of next.habits) if (habit.groupId === id) habit.groupId = null;
       })) { render({ keepScroll: true }); renderManager(); }
       return;
     case 'group-up': case 'group-down':
       if (save(next => {
-        const group = next.groups.find(item => item.id === id);
-        if (!group) return;
-        const index = next.groups.indexOf(group);
-        swapNeighbors(next.groups, group, next.groups[index + (action === 'group-up' ? -1 : 1)]);
+        const groups = orderedGroups(next);
+        const index = groups.findIndex(group => group.id === (id || null));
+        if (index === -1) return;
+        swapNeighbors(groups, groups[index], groups[index + (action === 'group-up' ? -1 : 1)]);
+        next.ungroupedIndex = groups.findIndex(group => group.id === null);
+        next.groups = groups.filter(group => group.id !== null);
       })) { render({ keepScroll: true }); renderManager(button); }
       return;
     case 'up': case 'down':

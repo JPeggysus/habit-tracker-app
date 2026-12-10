@@ -216,3 +216,5 @@ dialog form > *, dialog > p { margin-bottom: 10px; }
 .manage-section + .manage-section { margin-top: 10px; }
 .manage-group { background: var(--mint); border-radius: 9px; padding-right: 4px; }
 .manage-group h3, .manage-empty { padding: 8px 10px; }
+
+.manage-group h3 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
