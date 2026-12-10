@@ -1,5 +1,5 @@
 export const storageKey = 'habit-tracker.data';
-export const emptyData = () => ({ version: 4, habits: [], groups: [], ungroupedIndex: 0, journal: {}, notes: '', theme: 'system' });
+export const emptyData = () => ({ version: 5, habits: [], groups: [], ungroupedIndex: 0, journal: {}, notes: '', theme: 'system' });
 
 export function dateKey(date) {
   return [String(date.getFullYear()).padStart(4, '0'), date.getMonth() + 1, date.getDate()]
@@ -60,6 +60,17 @@ export function summarize(records, today, start = '', end = today) {
   return { done, marked, current, longest, percent: marked ? Math.round(done * 100 / marked) : null };
 }
 
+export const defaultRatingRange = Object.freeze({ min: 1, max: 10 });
+
+export function validRatingRange(range) {
+  return isObject(range) && Number.isSafeInteger(range.min) &&
+    Number.isSafeInteger(range.max) && range.min < range.max;
+}
+
+export function ratingInRange(rating, { min, max }) {
+  return Number.isSafeInteger(rating) && rating >= min && rating <= max;
+}
+
 export function summarizeRatings(records, start, today) {
   const ratings = Object.entries(records)
     .filter(([key]) => key >= start && key <= today)
@@ -78,12 +89,13 @@ function isObject(value) {
 
 export function parseData(raw) {
   const value = JSON.parse(raw);
-  if (!isObject(value) || ![1, 2, 3, 4].includes(value.version) || !Array.isArray(value.habits) ||
+  if (!isObject(value) || ![1, 2, 3, 4, 5].includes(value.version) || !Array.isArray(value.habits) ||
       !isObject(value.journal) || (value.version >= 2 && typeof value.notes !== 'string') || !['system', 'light', 'dark'].includes(value.theme)) {
     throw new Error('This file is not a supported Habit Tracker backup.');
   }
   const legacyTracking = value.version === 1;
   const legacyGroups = value.version < 3;
+  const legacyRatings = value.version < 5;
   if (legacyGroups) value.groups = [];
   if (!Array.isArray(value.groups)) throw new Error('The backup contains invalid habit groups.');
   if (value.version < 4) value.ungroupedIndex = 0;
@@ -102,14 +114,17 @@ export function parseData(raw) {
   const ids = new Set();
   for (const habit of value.habits) {
     const tracking = legacyTracking ? 'check' : habit?.tracking;
+    const range = legacyRatings ? defaultRatingRange : habit?.ratingRange;
     if (!['check', 'rating'].includes(tracking) || !isObject(habit) || typeof habit.id !== 'string' || !habit.id || ids.has(habit.id) ||
         typeof habit.name !== 'string' || !habit.name.trim() || typeof habit.archived !== 'boolean' ||
         (!legacyGroups && habit.groupId !== null && !groupIds.has(habit.groupId)) ||
+        (tracking === 'rating' && !validRatingRange(range)) ||
         !isObject(habit.records) || !Object.entries(habit.records).every(([key, state]) =>
           validDate(key) && (tracking === 'check' ? ['done', 'missed'].includes(state) :
-            Number.isInteger(state) && state >= 1 && state <= 10))) {
+            ratingInRange(state, range)))) {
       throw new Error('The backup contains an invalid habit.');
     }
+    if (legacyRatings && tracking === 'rating') habit.ratingRange = { ...defaultRatingRange };
     ids.add(habit.id);
   }
   if (!Object.entries(value.journal).every(([key, entry]) => validDate(key) && typeof entry === 'string')) {
@@ -122,6 +137,6 @@ export function parseData(raw) {
   if (legacyGroups) {
     for (const habit of value.habits) habit.groupId = null;
   }
-  value.version = 4;
+  value.version = 5;
   return value;
 }

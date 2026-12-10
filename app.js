@@ -1,5 +1,6 @@
 import {
-  storageKey, emptyData, parseData, dateKey, fromKey, addDays, periodDays, movePeriod, summarize, summarizeRatings
+  storageKey, emptyData, parseData, dateKey, fromKey, addDays, periodDays, movePeriod, summarize, summarizeRatings,
+  defaultRatingRange, validRatingRange, ratingInRange
 } from './model.js';
 
 const view = document.querySelector('#view');
@@ -36,6 +37,7 @@ function save(update, { restore = false } = {}) {
     const raw = localStorage.getItem(storageKey);
     const next = restore ? emptyData() : raw === null ? emptyData() : parseData(raw);
     const result = update(next) ?? next;
+    if (result === false) return false;
     localStorage.setItem(storageKey, JSON.stringify(result));
     data = result;
     storageError = '';
@@ -107,10 +109,10 @@ function renderHabits() {
     const key = dateKey(date);
     const state = habit.records[key];
     const rating = habit.tracking === 'rating';
-    const label = rating ? (state === undefined ? 'Unrated' : state + ' out of 10') :
+    const label = rating ? (state === undefined ? 'Unrated' : state + ' on a scale from ' + ratingRangeLabel(habit.ratingRange)) :
       ({ done: 'Done', missed: 'Missed' }[state] ?? 'Blank');
     const symbol = rating ? (state ?? '·') : ({ done: '✓', missed: '×' }[state] ?? '·');
-    return `<td class="${key === current ? 'today' : ''}"><button class="cell ${rating ? (state ? 'rated' : '') : (state ?? '')}"
+    return `<td class="${key === current ? 'today' : ''}"><button class="cell ${rating ? (state !== undefined ? 'rated' : '') : (state ?? '')}"
       data-action="${rating ? 'rate' : 'cycle'}" data-id="${escapeText(habit.id)}" data-date="${key}"
       aria-label="${escapeText(habit.name + ', ' + longDate(key) + ': ' + label)}"
       ${rating ? 'aria-haspopup="dialog"' : ''}>${symbol}</button></td>`;
@@ -145,7 +147,7 @@ function renderHabits() {
       </div>
       ${habits.length ? '' : '<div class="empty"><span aria-hidden="true">✓</span><h3>No active habits yet</h3><p>Add a habit to start tracking it.</p><button class="secondary" data-action="add">Add first habit</button></div>'}
       <footer class="legend"><span><b class="done">✓</b> Done</span><span><b class="missed">×</b> Missed</span><span><b>·</b> Blank</span>
-      ${ratingHabits.length ? '<span><b>1–10</b> Rating</span>' : ''}</footer>
+      ${ratingHabits.length ? '<span>Number = rating</span>' : ''}</footer>
     </section>
     <div class="section-end"><button class="plain" data-action="manage">Manage habits</button></div>`;
 }
@@ -185,9 +187,13 @@ function renderNotes() {
     </section>`;
 }
 
+function ratingRangeLabel({ min, max }) {
+  return min + ' to ' + max;
+}
+
 function ratingStats(habit, start, current) {
   const { count, average } = summarizeRatings(habit.records, start, current);
-  return `<dl><div><dt>Average rating</dt><dd>${average === null ? '—' : average.toFixed(1) + '/10'}</dd></div>
+  return `<dl><div><dt>Average rating (${ratingRangeLabel(habit.ratingRange)})</dt><dd>${average === null ? '—' : average.toFixed(1)}</dd></div>
     <div><dt>Days rated</dt><dd>${count}</dd></div></dl>`;
 }
 
@@ -344,12 +350,17 @@ function editHabit(habit, fromManager) {
         <option value="check">Check or X</option>
         <option value="rating">1–10 rating</option>
       </select>`}
+      ${habit?.tracking === 'rating' ? `<fieldset class="rating-range">
+        <legend>Rating range</legend>
+        <label>Minimum<input name="minimum" type="number" step="1" value="${habit.ratingRange.min}" required></label>
+        <label>Maximum<input name="maximum" type="number" step="1" value="${habit.ratingRange.max}" required></label>
+      </fieldset>` : ''}
       ${data.groups.length ? `<label for="habit-group">Group</label>
       <select id="habit-group" name="group">
         ${orderedGroups(data).map(group => `<option value="${escapeText(group.id ?? '')}"
           ${group.id === (habit?.groupId ?? null) ? 'selected' : ''}>${escapeText(group.name)}</option>`).join('')}
       </select>` : ''}
-      <div class="actions"><button class="primary" type="submit">${habit ? (data.groups.length ? 'Save habit' : 'Save name') : 'Add habit'}</button>
+      <div class="actions"><button class="primary" type="submit">${habit ? (data.groups.length || habit.tracking === 'rating' ? 'Save habit' : 'Save name') : 'Add habit'}</button>
       ${habit ? `<button class="secondary" type="button" data-action="archive" data-id="${escapeText(habit.id)}">${habit.archived ? 'Unarchive' : 'Archive'}</button>
       <button class="danger" type="button" data-action="confirm-delete" data-id="${escapeText(habit.id)}">Delete</button>` : ''}</div>
     </form>`);
@@ -359,8 +370,26 @@ function editHabit(habit, fromManager) {
 function updateHabit(id, change) {
   return save(next => {
     const habit = next.habits.find(item => item.id === id);
-    if (habit) change(habit, next);
+    if (habit) return change(habit, next);
   });
+}
+
+function setRating(id, date, rating) {
+  if (!updateHabit(id, habit => {
+    if (habit.tracking !== 'rating') return false;
+    if (rating === null) delete habit.records[date];
+    else {
+      if (!ratingInRange(rating, habit.ratingRange)) {
+        message('Enter a whole-number rating from ' + ratingRangeLabel(habit.ratingRange) + '.');
+        return false;
+      }
+      habit.records[date] = rating;
+    }
+  })) return;
+  dialog.close();
+  render({ keepScroll: true });
+  [...view.querySelectorAll('[data-action="rate"]')].find(cell =>
+    cell.dataset.id === id && cell.dataset.date === date)?.focus({ preventScroll: true });
 }
 
 function changePage(next) {
@@ -442,26 +471,31 @@ document.body.addEventListener('click', async event => {
       break;
     case 'rate': {
       const habit = data.habits.find(item => item.id === id);
-      if (!habit) return;
-      const choice = (value, label) => `<button class="secondary" data-action="set-rating"
-        data-id="${escapeText(id)}" data-date="${date}" data-rating="${value}"
-        aria-pressed="${value === (habit.records[date] ?? '')}">${label}</button>`;
-      openDialog('Rate ' + escapeText(habit.name), `<p>${escapeText(longDate(date))}</p>
-        <div class="rating-picker" role="group" aria-label="Choose a rating from 1 to 10">
-        ${Array.from({ length: 10 }, (_, index) => choice(index + 1, index + 1)).join('')}</div>
-        <div class="actions rating-clear">${choice('', 'Clear rating')}</div>`);
+      if (habit?.tracking !== 'rating') return;
+      const { min, max } = habit.ratingRange;
+      const rangeLabel = ratingRangeLabel(habit.ratingRange);
+      const attrs = `data-id="${escapeText(id)}" data-date="${date}"`;
+      const count = max - min + 1;
+      const picker = count <= 20 && min >= -999 && max <= 9999 ? `
+        <div class="rating-picker" role="group" aria-label="Choose a rating from ${rangeLabel}">
+          ${Array.from({ length: count }, (_, index) => {
+            const value = min + index;
+            return `<button class="secondary" data-action="set-rating" ${attrs} data-rating="${value}"
+              aria-pressed="${value === habit.records[date]}">${value}</button>`;
+          }).join('')}
+        </div>` : `<form id="rating-form" ${attrs}>
+          <label for="rating-value">Rating (${rangeLabel})</label>
+          <input id="rating-value" type="number" name="rating" min="${min}" max="${max}" step="1"
+            value="${habit.records[date] ?? ''}" required>
+          <button class="primary" type="submit">Save rating</button>
+        </form>`;
+      openDialog('Rate ' + escapeText(habit.name), `<p>${escapeText(longDate(date))}</p>${picker}
+        <div class="actions rating-clear"><button class="secondary" data-action="set-rating" ${attrs}
+          data-rating="">Clear rating</button></div>`);
       return;
     }
     case 'set-rating':
-      if (updateHabit(id, habit => {
-        if (button.dataset.rating) habit.records[date] = Number(button.dataset.rating);
-        else delete habit.records[date];
-      })) {
-        dialog.close();
-        render({ keepScroll: true });
-        [...view.querySelectorAll('[data-action="rate"]')].find(cell =>
-          cell.dataset.id === id && cell.dataset.date === date)?.focus({ preventScroll: true });
-      }
+      setRating(id, date, button.dataset.rating === '' ? null : Number(button.dataset.rating));
       return;
     case 'cycle':
       if (updateHabit(id, habit => {
@@ -529,6 +563,10 @@ dialog.addEventListener('submit', event => {
   event.preventDefault();
   const form = event.target;
   const fields = new FormData(form);
+  if (form.id === 'rating-form') {
+    setRating(form.dataset.id, form.dataset.date, Number(fields.get('rating')));
+    return;
+  }
   const name = fields.get('name').trim();
   if (!name) { form.querySelector('input').focus(); return; }
   const id = form.dataset.id;
@@ -544,11 +582,29 @@ dialog.addEventListener('submit', event => {
     }
     const groupId = next.groups.find(group => group.id === fields.get('group'))?.id ?? null;
     if (!id) {
-      next.habits.push({ id: crypto.randomUUID(), name, groupId, tracking: fields.get('tracking'), archived: false, records: {} });
+      const tracking = fields.get('tracking');
+      const habit = { id: crypto.randomUUID(), name, groupId, tracking, archived: false, records: {} };
+      if (tracking === 'rating') habit.ratingRange = { ...defaultRatingRange };
+      next.habits.push(habit);
       return;
     }
     const habit = next.habits.find(item => item.id === id);
     if (!habit) return;
+    if (habit.tracking === 'rating' && fields.has('minimum')) {
+      const range = { min: Number(fields.get('minimum')), max: Number(fields.get('maximum')) };
+      if (!validRatingRange(range)) {
+        message('Enter whole numbers with the minimum lower than the maximum.');
+        return false;
+      }
+      const conflicts = Object.entries(habit.records).filter(([, score]) => !ratingInRange(score, range));
+      if (conflicts.length) {
+        const examples = conflicts.slice(0, 3).map(([date, score]) => score + ' on ' + longDate(date)).join(' · ');
+        const more = conflicts.length > 3 ? ' and ' + (conflicts.length - 3) + ' more' : '';
+        message('Range not changed. Edit or clear the ratings outside it first. ' + examples + more + '.');
+        return false;
+      }
+      habit.ratingRange = range;
+    }
     habit.name = name;
     if (habit.groupId !== groupId && fields.has('group')) {
       habit.groupId = groupId;
