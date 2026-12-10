@@ -232,6 +232,7 @@ function renderSettings() {
       <p>Your habits and journal are stored on this device. Save a JSON backup before switching devices, changing the site URL, or clearing Safari data.</p>
       <div class="actions"><button class="secondary" data-action="export">Export backup</button>
       <button class="secondary" data-action="import">Restore backup</button></div>
+      <p class="muted">To replace a backup in Files, save to the same folder and choose Replace if prompted.</p>
       <input type="file" id="backup" accept=".json,application/json" hidden>
     </section>
     <section class="panel pad"><h2>Install on iPhone</h2>
@@ -489,12 +490,23 @@ document.body.addEventListener('click', async event => {
       return;
     case 'export': {
       if (readOnly) { message(storageError); return; }
+      const file = new File([JSON.stringify(data, null, 2)], 'habit-tracker-backup.json', { type: 'application/json' });
+      const shareData = { files: [file] };
+      if (navigator.canShare?.(shareData)) {
+        try {
+          await navigator.share(shareData);
+          return;
+        } catch (error) {
+          if (error.name === 'AbortError') return;
+        }
+      }
       const link = document.createElement('a');
-      link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-      link.download = 'habit-tracker-' + today() + '.json';
+      const url = URL.createObjectURL(file);
+      link.href = url;
+      link.download = file.name;
       link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-      message('Backup created.');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      message('Backup download started.');
       return;
     }
     case 'import': view.querySelector('#backup').click(); return;
