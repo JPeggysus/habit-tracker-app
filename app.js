@@ -1,0 +1,431 @@
+import {
+  storageKey, emptyData, parseData, dateKey, fromKey, addDays, periodDays, movePeriod, summarize
+} from './model.js';
+
+const view = document.querySelector('#view');
+const dialog = document.querySelector('#dialog');
+const notice = document.querySelector('#notice');
+const tabs = [...document.querySelectorAll('nav button')];
+let data = emptyData();
+let storageError = '';
+let readOnly = false;
+let page = 'habits';
+let mode = 'week';
+let anchor = new Date();
+let journalDate = dateKey(new Date());
+let search = '';
+let statsDays = 7;
+let showArchived = false;
+let latestToday = dateKey(new Date());
+
+function load() {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    data = raw === null ? emptyData() : parseData(raw);
+    readOnly = false;
+    storageError = '';
+  } catch {
+    readOnly = true;
+    storageError = 'Saved data could not be opened. Restore a backup in Settings to recover.';
+  }
+}
+
+function save(update, { restore = false } = {}) {
+  try {
+    if (readOnly && !restore) throw new Error();
+    const raw = localStorage.getItem(storageKey);
+    const next = restore ? emptyData() : raw === null ? emptyData() : parseData(raw);
+    const result = update(next) ?? next;
+    localStorage.setItem(storageKey, JSON.stringify(result));
+    data = result;
+    storageError = '';
+    readOnly = false;
+    message('');
+    return true;
+  } catch {
+    storageError = 'Could not save this change. Check available device storage and try again.';
+    message(storageError);
+    return false;
+  }
+}
+
+const escapeText = value => String(value).replace(/[&<>"']/g, char =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+const today = () => dateKey(new Date());
+const fmt = (date, options) => date.toLocaleDateString(undefined, options);
+const longDate = key => fmt(fromKey(key), { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+const colors = ['sage', 'plum', 'sand', 'sky'];
+const dot = index => '<span class="dot ' + colors[index % colors.length] + '" aria-hidden="true"></span>';
+
+function message(text) {
+  notice.textContent = dialog.open ? '' : text;
+  const dialogNotice = dialog.querySelector('.dialog-notice');
+  if (dialogNotice) dialogNotice.textContent = dialog.open ? text : '';
+}
+
+function segments(group, items, active) {
+  return '<div class="segments" role="group" aria-label="' + group + '">' +
+    items.map(([action, label]) => '<button data-action="' + action + '" aria-pressed="' +
+      (action === active) + '">' + label + '</button>').join('') + '</div>';
+}
+
+function renderHabits() {
+  const days = periodDays(anchor, mode);
+  const first = days[0];
+  const last = days.at(-1);
+  const dateLabel = mode === 'month' ? fmt(first, { month: 'long', year: 'numeric' }) :
+    (first.getFullYear() !== last.getFullYear() ?
+      fmt(first, { month: 'short', day: 'numeric', year: 'numeric' }) :
+      fmt(first, { month: 'short', day: 'numeric' })) + ' – ' +
+    fmt(last, { month: 'short', day: 'numeric', year: 'numeric' });
+  const current = today();
+  const habits = data.habits.filter(habit => !habit.archived);
+  const done = habits.filter(habit => habit.records[current] === 'done').length;
+  const progress = habits.length ? Math.round(done * 100 / habits.length) : 0;
+  const headers = days.map(date => {
+    const key = dateKey(date);
+    return '<th scope="col" class="' + (key === current ? 'today' : '') + '">' +
+      '<span>' + fmt(date, { weekday: 'short' }).slice(0, 2) + '</span><b>' + date.getDate() + '</b></th>';
+  }).join('');
+  const renderCell = (habit, date) => {
+    const key = dateKey(date);
+    const state = habit.records[key] || '';
+    const names = { done: 'Done', missed: 'Missed', '': 'Blank' };
+    const label = habit.name + ', ' + longDate(key) + ': ' + names[state];
+    return '<td class="' + (key === current ? 'today' : '') + '"><button class="cell ' + state +
+      '" data-action="cycle" data-id="' + escapeText(habit.id) + '" data-date="' + key + '" aria-label="' +
+      escapeText(label) + '">' + (state === 'done' ? '✓' : state === 'missed' ? '×' : '·') + '</button></td>';
+  };
+  return `
+    <section class="heading"><div><p class="eyebrow">${escapeText(fmt(new Date(), { weekday: 'long', month: 'long', day: 'numeric' }))}</p>
+      <h1>Habits</h1></div><button class="primary" data-action="add">＋ Add habit</button></section>
+    <section class="overview" aria-label="Today's progress">
+      <div><h2>Today’s progress</h2><p><strong>${done}</strong> of ${habits.length} habits complete</p></div>
+      <div class="progress-value"><b>${progress}%</b><progress value="${progress}" max="100" aria-label="Today's completion"></progress></div>
+    </section>
+    <section class="panel">
+      <div class="toolbar">${segments('Calendar view', [['week', 'Week'], ['month', 'Month']], mode)}
+        <button class="plain" data-action="today">Today</button></div>
+      <div class="period">
+        <button class="icon" aria-label="Previous ${mode}" data-action="previous">‹</button>
+        <h2>${escapeText(dateLabel)}</h2>
+        <button class="icon" aria-label="Next ${mode}" data-action="next">›</button>
+      </div>
+      <div class="grid-scroll ${mode}" tabindex="0" aria-label="Habit calendar">
+        <table><thead><tr><th scope="col">Habit</th>${headers}</tr></thead>
+        <tbody>${habits.map((habit, index) => '<tr><th scope="row"><button class="row-name" data-action="edit" data-id="' +
+          escapeText(habit.id) + '">' + dot(index) + '<span>' + escapeText(habit.name) + '</span></button></th>' +
+          days.map(date => renderCell(habit, date)).join('') + '</tr>').join('')}</tbody></table>
+      </div>
+      ${habits.length ? '' : '<div class="empty"><span aria-hidden="true">✓</span><h3>No active habits yet</h3><p>Add a habit to start tracking it.</p><button class="secondary" data-action="add">Add first habit</button></div>'}
+      <footer class="legend"><span><b class="done">✓</b> Done</span><span><b class="missed">×</b> Missed</span><span><b>·</b> Blank</span></footer>
+    </section>
+    <div class="section-end"><button class="plain" data-action="manage">Manage habits</button></div>`;
+}
+
+function journalResults() {
+  const query = search.trim().toLocaleLowerCase();
+  const entries = Object.entries(data.journal).sort(([a], [b]) => b.localeCompare(a)).filter(([key, text]) =>
+    text.trim() && (!query || (key + ' ' + longDate(key) + ' ' + text).toLocaleLowerCase().includes(query)));
+  return entries.length ? entries.map(([key, entry]) =>
+    '<button class="entry" data-action="journal-entry" data-date="' + key + '"><strong>' +
+    escapeText(longDate(key)) + '</strong><span>' + escapeText(entry.trim()) + '</span></button>').join('') :
+    '<p class="muted">' + (query ? 'No matching entries.' : 'Your saved entries will appear here.') + '</p>';
+}
+
+function renderJournal() {
+  return `
+    <section class="heading"><div><h1>Journal</h1><p class="muted">One entry per day.</p></div></section>
+    <section class="panel pad">
+      <div class="editor-head"><label for="journal-date">Entry date</label><input type="date" id="journal-date" value="${journalDate}" required>
+      <button class="plain" data-action="journal-today">Today</button></div>
+      <label class="sr-only" for="journal-text">Daily journal entry</label>
+      <textarea id="journal-text" rows="8" placeholder="What’s on your mind?">${escapeText(data.journal[journalDate] || '')}</textarea>
+      <p class="muted save-caption" id="journal-save">Changes save as you type.</p>
+    </section>
+    <section class="panel pad"><h2>Past entries</h2><label class="sr-only" for="search">Search entries</label>
+    <input id="search" type="search" value="${escapeText(search)}" placeholder="Search entries">
+    <div id="journal-results">${journalResults()}</div></section>`;
+}
+
+function renderStats() {
+  const current = today();
+  const start = statsDays ? dateKey(addDays(fromKey(current), 1 - statsDays)) : '';
+  const stats = data.habits.map(habit => ({ habit, ...summarize(habit.records, current, start) }));
+  const done = stats.reduce((total, habit) => total + habit.done, 0);
+  const marked = stats.reduce((total, habit) => total + habit.marked, 0);
+  return `
+    <section class="heading"><div><h1>Statistics</h1><p class="muted">Completion and consecutive days.</p></div></section>
+    <section class="overview"><div><h2>Overall completion</h2><p>${done} of ${marked} marked days complete</p></div>
+      <div class="progress-value"><b>${marked ? Math.round(done * 100 / marked) + '%' : '—'}</b></div></section>
+    <section class="panel pad"><div class="toolbar flush"><h2>By habit</h2>
+      ${segments('Completion period', [['stats-7', '7 days'], ['stats-30', '30 days'], ['stats-0', 'All time']], 'stats-' + statsDays)}</div>
+      ${stats.map(({ habit, percent, current, longest }, index) => `<article class="stat-row">
+        <h3>${dot(index)} ${escapeText(habit.name)} ${habit.archived ? '<small>Archived</small>' : ''}</h3>
+        <dl><div><dt>Completion</dt><dd>${percent === null ? '—' : percent + '%'}</dd></div>
+        <div><dt>Current streak</dt><dd>${current}d</dd></div><div><dt>Best streak</dt><dd>${longest}d</dd></div></dl></article>`).join('') ||
+        '<p class="muted">Add a habit to see its statistics here.</p>'}
+      <p class="muted">Completion uses marked days through today. A missed or blank past day breaks a streak. Streaks use your full history.</p>
+    </section>`;
+}
+
+function renderSettings() {
+  return `
+    <section class="heading"><div><h1>Settings</h1></div></section>
+    <section class="panel pad"><h2>Appearance</h2>
+      ${segments('Appearance', [['theme-system', 'System'], ['theme-light', 'Light'], ['theme-dark', 'Dark']], 'theme-' + data.theme)}</section>
+    <section class="panel pad"><h2>Daily reminder</h2>
+      <p>Use Apple Reminders for a daily notification at the time you choose.</p>
+      <ol><li>Copy this app’s link.</li><li>In Reminders, create a reminder called “Log habits” and paste the link into its URL or notes.</li>
+      <li>Set a time and choose Repeat → Daily.</li></ol>
+      <button class="secondary" data-action="copy">Copy app link</button>
+      <details><summary>Set up with Shortcuts</summary><p>In Shortcuts → Automation, create a Time of Day automation. Choose Daily and Run Immediately. Add a Show Notification action with the text “Log today’s habits.”</p></details>
+    </section>
+    <section class="panel pad"><h2>Backup and restore</h2>
+      <p>Your habits and journal are stored on this device. Save a JSON backup before switching devices, changing the site URL, or clearing Safari data.</p>
+      <div class="actions"><button class="secondary" data-action="export">Export backup</button>
+      <button class="secondary" data-action="import">Restore backup</button></div>
+      <input type="file" id="backup" accept=".json,application/json" hidden>
+    </section>
+    <section class="panel pad"><h2>Install on iPhone</h2>
+      <p>In Safari, tap Share → Add to Home Screen. Enable Open as Web App if shown, then tap Add. Open the Home Screen app online once to prepare offline use.</p>
+    </section>`;
+}
+
+function applyTheme() {
+  document.documentElement.dataset.theme = data.theme;
+  const dark = data.theme === 'dark' || (data.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.querySelector('meta[name="theme-color"]').content = dark ? '#171d1a' : '#f5f5ef';
+}
+
+function render(options = {}) {
+  const scroll = view.querySelector('.grid-scroll')?.scrollLeft ?? 0;
+  applyTheme();
+  tabs.forEach(tab => {
+    if (tab.dataset.page === page) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
+  });
+  view.innerHTML = ({ habits: renderHabits, journal: renderJournal, stats: renderStats, settings: renderSettings })[page]();
+  const grid = view.querySelector('.grid-scroll');
+  if (grid) {
+    if (options.keepScroll) grid.scrollLeft = scroll;
+    else if (mode === 'month') {
+      const current = grid.querySelector('thead .today');
+      if (current) grid.scrollLeft = Math.max(0, current.offsetLeft - grid.clientWidth / 2);
+    }
+  }
+  if (storageError) message(storageError);
+}
+
+function openDialog(title, content) {
+  dialog.innerHTML = '<div class="dialog-head"><h2 id="dialog-title">' + title +
+    '</h2><button class="icon" data-action="close" aria-label="Close">×</button></div>' + content + '<p class="dialog-notice" role="status"></p>';
+  dialog.setAttribute('aria-labelledby', 'dialog-title');
+  if (!dialog.open) dialog.showModal();
+}
+
+function renderManager() {
+  const list = data.habits.filter(habit => habit.archived === showArchived);
+  openDialog('Manage habits', segments('Habit status', [['active', 'Active'], ['archived', 'Archived']],
+    showArchived ? 'archived' : 'active') +
+    '<div class="manage-list">' + (list.map((habit, index) => {
+      const id = escapeText(habit.id);
+      return '<div class="manage-row"><button class="row-name" data-action="edit" data-id="' + id + '">' +
+        dot(index) + '<span>' + escapeText(habit.name) + '</span></button>' +
+        (showArchived ? '' : '<button class="icon" data-action="up" data-id="' + id +
+          '" aria-label="Move ' + escapeText(habit.name) + ' up"' + (index === 0 ? ' disabled' : '') +
+          '>↑</button><button class="icon" data-action="down" data-id="' + id +
+          '" aria-label="Move ' + escapeText(habit.name) + ' down"' + (index === list.length - 1 ? ' disabled' : '') +
+          '>↓</button>') + '</div>';
+    }).join('') || '<p class="muted">No ' + (showArchived ? 'archived' : 'active') + ' habits.</p>') +
+    '</div><button class="primary" data-action="add">＋ Add habit</button>');
+}
+
+function editHabit(habit) {
+  openDialog(habit ? 'Edit habit' : 'New habit', `
+    <form id="habit-form" data-id="${escapeText(habit?.id || '')}">
+      <label for="habit-name">Habit name</label>
+      <input id="habit-name" name="name" value="${escapeText(habit?.name || '')}" required autofocus placeholder="e.g. Read for 10 minutes">
+      <div class="actions"><button class="primary" type="submit">${habit ? 'Save name' : 'Add habit'}</button>
+      ${habit ? `<button class="secondary" type="button" data-action="archive" data-id="${escapeText(habit.id)}">${habit.archived ? 'Unarchive' : 'Archive'}</button>
+      <button class="danger" type="button" data-action="confirm-delete" data-id="${escapeText(habit.id)}">Delete</button>` : ''}</div>
+    </form>`);
+  dialog.querySelector('#habit-name').focus();
+}
+
+function updateHabit(id, change) {
+  return save(next => {
+    const habit = next.habits.find(item => item.id === id);
+    if (habit) change(habit, next);
+  });
+}
+
+function changePage(next) {
+  page = next;
+  render();
+  window.scrollTo(0, 0);
+}
+
+let pendingBackup;
+document.body.addEventListener('click', async event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  if (button.dataset.page) {
+    changePage(button.dataset.page);
+    return;
+  }
+  const { action, id, date } = button.dataset;
+  if (!action) return;
+  switch (action) {
+    case 'week': case 'month': mode = action; break;
+    case 'previous': case 'next': anchor = movePeriod(anchor, mode, action === 'previous' ? -1 : 1); break;
+    case 'today': anchor = new Date(); break;
+    case 'add': editHabit(); return;
+    case 'edit': {
+      const habit = data.habits.find(item => item.id === id);
+      if (habit) editHabit(habit);
+      return;
+    }
+    case 'close': dialog.close(); return;
+    case 'manage': showArchived = false; renderManager(); return;
+    case 'active': case 'archived': showArchived = action === 'archived'; renderManager(); return;
+    case 'up': case 'down':
+      if (updateHabit(id, (habit, next) => {
+        const active = next.habits.filter(item => !item.archived);
+        const neighbor = active[active.indexOf(habit) + (action === 'up' ? -1 : 1)];
+        if (!neighbor) return;
+        const from = next.habits.indexOf(habit);
+        const to = next.habits.indexOf(neighbor);
+        [next.habits[from], next.habits[to]] = [next.habits[to], next.habits[from]];
+      })) { render({ keepScroll: true }); renderManager(); }
+      return;
+    case 'archive':
+      if (updateHabit(id, habit => { habit.archived = !habit.archived; })) dialog.close();
+      break;
+    case 'confirm-delete':
+      openDialog('Delete habit?', '<p>This permanently removes the habit and its recorded days.</p>' +
+        '<button class="danger" data-action="delete" data-id="' + escapeText(id) + '">Delete habit</button>');
+      return;
+    case 'delete':
+      if (updateHabit(id, (habit, next) => { next.habits.splice(next.habits.indexOf(habit), 1); })) dialog.close();
+      break;
+    case 'cycle':
+      if (updateHabit(id, habit => {
+        const state = habit.records[date];
+        if (state === 'missed') delete habit.records[date];
+        else habit.records[date] = state === 'done' ? 'missed' : 'done';
+      })) {
+        const focused = document.activeElement === button;
+        render({ keepScroll: true });
+        if (focused) view.querySelectorAll('[data-action="cycle"]').forEach(cell => {
+          if (cell.dataset.id === id && cell.dataset.date === date) cell.focus({ preventScroll: true });
+        });
+      }
+      return;
+    case 'journal-today': journalDate = today(); break;
+    case 'journal-entry': journalDate = date; break;
+    case 'copy':
+      try {
+        await navigator.clipboard.writeText(new URL('./', location.href).href);
+        message('App link copied.');
+      } catch {
+        openDialog('App link', '<label for="app-link">Select and copy this link</label>' +
+          '<input id="app-link" readonly value="' + escapeText(new URL('./', location.href).href) + '">');
+        dialog.querySelector('#app-link').select();
+      }
+      return;
+    case 'export': {
+      if (readOnly) { message(storageError); return; }
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+      link.download = 'habit-tracker-' + today() + '.json';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+      message('Backup created.');
+      return;
+    }
+    case 'import': view.querySelector('#backup').click(); return;
+    case 'restore':
+      if (pendingBackup && save(() => pendingBackup, { restore: true })) {
+        pendingBackup = undefined;
+        dialog.close();
+        render();
+        message('Backup restored.');
+      }
+      return;
+    default:
+      if (action.startsWith('theme-')) save(next => { next.theme = action.slice(6); });
+      if (action.startsWith('stats-')) statsDays = Number(action.slice(6));
+  }
+  render();
+});
+
+dialog.addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.target;
+  const name = new FormData(form).get('name').trim();
+  if (!name) { form.querySelector('input').focus(); return; }
+  const id = form.dataset.id;
+  const ok = id ? updateHabit(id, habit => { habit.name = name; }) : save(next => {
+    next.habits.push({ id: crypto.randomUUID(), name, archived: false, records: {} });
+  });
+  if (ok) {
+    dialog.close();
+    render({ keepScroll: true });
+  }
+});
+
+view.addEventListener('input', event => {
+  const { id, value } = event.target;
+  if (id === 'search') search = value;
+  else if (id === 'journal-text') {
+    const saved = save(next => {
+      if (value.trim()) next.journal[journalDate] = value;
+      else delete next.journal[journalDate];
+    });
+    view.querySelector('#journal-save').textContent = saved ? 'Saved on this device.' : storageError;
+  } else return;
+  view.querySelector('#journal-results').innerHTML = journalResults();
+});
+
+view.addEventListener('change', async event => {
+  const input = event.target;
+  if (input.id === 'journal-date' && input.value && input.validity.valid) {
+    journalDate = input.value;
+    render();
+  }
+  if (input.id === 'backup' && input.files[0]) {
+    try {
+      pendingBackup = parseData(await input.files[0].text());
+      openDialog('Restore backup?', '<p>This replaces the habits, journal, and appearance settings on this device.</p>' +
+        '<button class="danger" data-action="restore">Replace with backup</button>');
+    } catch (error) {
+      message(error instanceof SyntaxError ? 'This file is not valid JSON.' : error.message);
+    } finally {
+      input.value = '';
+    }
+  }
+});
+
+window.addEventListener('storage', event => {
+  if (event.key === storageKey || event.key === null) {
+    load();
+    if (page !== 'journal' || document.activeElement?.id !== 'journal-text') render({ keepScroll: true });
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || today() === latestToday) return;
+  if (dateKey(anchor) === latestToday) anchor = new Date();
+  if (journalDate === latestToday) journalDate = today();
+  latestToday = today();
+  render();
+});
+
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+load();
+render();
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() =>
+    message('Offline setup failed. Open the app over HTTPS and reload to try again.'));
+}

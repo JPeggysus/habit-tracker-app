@@ -1,0 +1,91 @@
+export const storageKey = 'habit-tracker.data';
+export const emptyData = () => ({ version: 1, habits: [], journal: {}, theme: 'system' });
+
+export function dateKey(date) {
+  return [String(date.getFullYear()).padStart(4, '0'), date.getMonth() + 1, date.getDate()]
+    .map(value => String(value).padStart(2, '0')).join('-');
+}
+
+export function fromKey(key) {
+  return new Date(key + 'T12:00:00');
+}
+
+export function addDays(date, days) {
+  const next = new Date(date);
+  next.setDate(next.getDate() + days);
+  return next;
+}
+
+export function periodStart(date, mode) {
+  if (mode === 'week') return addDays(date, -((date.getDay() + 6) % 7));
+  const start = new Date(date);
+  start.setDate(1);
+  return start;
+}
+
+export function periodDays(date, mode) {
+  const start = periodStart(date, mode);
+  const end = new Date(start);
+  end.setMonth(end.getMonth() + 1, 0);
+  const count = mode === 'week' ? 7 : end.getDate();
+  return Array.from({ length: count }, (_, index) => addDays(start, index));
+}
+
+export function movePeriod(date, mode, direction) {
+  const start = periodStart(date, mode);
+  if (mode === 'week') return addDays(start, direction * 7);
+  start.setMonth(start.getMonth() + direction);
+  return start;
+}
+
+export function summarize(records, today, start = '', end = today) {
+  let done = 0;
+  let marked = 0;
+  let longest = 0;
+  let run = 0;
+  let previous = '';
+  const yesterday = dateKey(addDays(fromKey(today), -1));
+  for (const key of Object.keys(records).sort()) {
+    if (key > today) break;
+    if (key >= start && key <= end) {
+      marked++;
+      if (records[key] === 'done') done++;
+    }
+    if (records[key] !== 'done') continue;
+    run = dateKey(addDays(fromKey(key), -1)) === previous ? run + 1 : 1;
+    previous = key;
+    longest = Math.max(longest, run);
+  }
+  const current = previous === today || (previous === yesterday && !records[today]) ? run : 0;
+  return { done, marked, current, longest, percent: marked ? Math.round(done * 100 / marked) : null };
+}
+
+function validDate(key) {
+  return typeof key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(key) && dateKey(fromKey(key)) === key;
+}
+
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function parseData(raw) {
+  const value = JSON.parse(raw);
+  if (!isObject(value) || value.version !== 1 || !Array.isArray(value.habits) ||
+      !isObject(value.journal) || !['system', 'light', 'dark'].includes(value.theme)) {
+    throw new Error('This file is not a supported Habit Tracker backup.');
+  }
+  const ids = new Set();
+  for (const habit of value.habits) {
+    if (!isObject(habit) || typeof habit.id !== 'string' || !habit.id || ids.has(habit.id) ||
+        typeof habit.name !== 'string' || !habit.name.trim() || typeof habit.archived !== 'boolean' ||
+        !isObject(habit.records) || !Object.entries(habit.records).every(([key, state]) =>
+          validDate(key) && ['done', 'missed'].includes(state))) {
+      throw new Error('The backup contains an invalid habit.');
+    }
+    ids.add(habit.id);
+  }
+  if (!Object.entries(value.journal).every(([key, entry]) => validDate(key) && typeof entry === 'string')) {
+    throw new Error('The backup contains an invalid journal entry.');
+  }
+  return value;
+}
