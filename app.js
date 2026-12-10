@@ -6,10 +6,13 @@ import {
 const view = document.querySelector('#view');
 const dialog = document.querySelector('#dialog');
 const notice = document.querySelector('#notice');
-const tabs = [...document.querySelectorAll('nav button')];
+const navigation = document.querySelector('nav');
+const tabs = [...navigation.querySelectorAll('button')];
+const backupInput = document.querySelector('#backup');
 let data = emptyData();
 let storageError = '';
 let readOnly = false;
+let recovering = false;
 let page = 'habits';
 let mode = 'week';
 let anchor = new Date();
@@ -19,15 +22,23 @@ let statsDays = 7;
 let showArchived = false;
 let latestToday = dateKey(new Date());
 
+function hasPersonalData(state) {
+  return state.habits.length > 0 || state.groups.length > 0 || Boolean(state.notes.trim()) ||
+    Object.values(state.journal).some(entry => entry.trim());
+}
+
 function load() {
   try {
     const raw = localStorage.getItem(storageKey);
     data = raw === null ? emptyData() : parseData(raw);
     readOnly = false;
+    recovering = !hasPersonalData(data) && data.startedFresh !== true;
     storageError = '';
   } catch {
+    data = emptyData();
     readOnly = true;
-    storageError = 'Saved data could not be opened. Restore a backup in Settings to recover.';
+    recovering = true;
+    storageError = '';
   }
 }
 
@@ -36,12 +47,22 @@ function save(update, { restore = false } = {}) {
     if (readOnly && !restore) throw new Error();
     const raw = localStorage.getItem(storageKey);
     const next = restore ? emptyData() : raw === null ? emptyData() : parseData(raw);
+    if (!restore && !hasPersonalData(next) && hasPersonalData(data)) {
+      load();
+      queueMicrotask(() => {
+        if (recovering && dialog.open) dialog.close();
+        render();
+      });
+      return false;
+    }
     const result = update(next) ?? next;
     if (result === false) return false;
+    if (hasPersonalData(result)) delete result.startedFresh;
     localStorage.setItem(storageKey, JSON.stringify(result));
     data = result;
     storageError = '';
     readOnly = false;
+    if (restore) recovering = !hasPersonalData(data);
     message('');
     return true;
   } catch {
@@ -222,6 +243,19 @@ function renderStats() {
     </section>`;
 }
 
+function renderRecovery() {
+  return `<section class="panel pad recovery">
+    <h1>${readOnly ? 'Saved data couldn’t be read' : 'No saved data found on this device'}</h1>
+    <p>${readOnly ? 'Choose an existing JSON backup to recover your tracker.' :
+      'If you’ve used Habit Tracker before, choose your existing JSON backup. If you’re setting up a new tracker, you can start fresh.'}</p>
+    <p class="muted">Export is unavailable until there’s personal data to back up.</p>
+    <div class="actions">
+      <button class="primary" data-action="import">Restore backup</button>
+      ${readOnly ? '' : '<button class="secondary" data-action="start-fresh">Start fresh</button>'}
+    </div>
+  </section>`;
+}
+
 function renderSettings() {
   return `
     <section class="heading"><div><h1>Settings</h1></div></section>
@@ -236,10 +270,10 @@ function renderSettings() {
     </section>
     <section class="panel pad"><h2>Backup and restore</h2>
       <p>Your habits and journal are stored on this device. Save a JSON backup before switching devices, changing the site URL, or clearing Safari data.</p>
-      <div class="actions"><button class="secondary" data-action="export">Export backup</button>
+      <div class="actions"><button class="secondary" data-action="export" ${hasPersonalData(data) ? '' : 'disabled'}>Export backup</button>
       <button class="secondary" data-action="import">Restore backup</button></div>
-      <p class="muted">To replace a backup in Files, save to the same folder and choose Replace if prompted.</p>
-      <input type="file" id="backup" accept=".json,application/json" hidden>
+      <p class="muted">${hasPersonalData(data) ? 'To replace a backup in Files, save to the same folder and choose Replace if prompted.' :
+        'There’s no personal data to export yet. Restore your previous backup here if you have one.'}</p>
     </section>
     <section class="panel pad"><h2>Install on iPhone</h2>
       <p>In Safari, tap Share → Add to Home Screen. Enable Open as Web App if shown, then tap Add. Open the Home Screen app online once to prepare offline use.</p>
@@ -255,6 +289,12 @@ function applyTheme() {
 function render(options = {}) {
   const scroll = view.querySelector('.grid-scroll')?.scrollLeft ?? 0;
   applyTheme();
+  navigation.hidden = recovering;
+  if (recovering) {
+    view.innerHTML = renderRecovery();
+    if (storageError) message(storageError);
+    return;
+  }
   tabs.forEach(tab => {
     if (tab.dataset.page === page) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
@@ -523,7 +563,11 @@ document.body.addEventListener('click', async event => {
       }
       return;
     case 'export': {
-      if (readOnly) { message(storageError); return; }
+      load();
+      if (!hasPersonalData(data)) {
+        render();
+        return;
+      }
       const file = new File([JSON.stringify(data, null, 2)], 'habit-tracker-backup.json', { type: 'application/json' });
       const shareData = { files: [file] };
       if (navigator.canShare?.(shareData)) {
@@ -543,15 +587,24 @@ document.body.addEventListener('click', async event => {
       message('Backup download started.');
       return;
     }
-    case 'import': view.querySelector('#backup').click(); return;
-    case 'restore':
+    case 'start-fresh':
+      if (recovering && !readOnly && save(next => { next.startedFresh = true; })) {
+        recovering = false;
+        changePage('habits');
+      }
+      return;
+    case 'import': backupInput.click(); return;
+    case 'restore': {
+      const fromRecovery = recovering;
       if (pendingBackup && save(() => pendingBackup, { restore: true })) {
         pendingBackup = undefined;
         dialog.close();
-        render();
+        if (fromRecovery) changePage('habits');
+        else render();
         message('Backup restored.');
       }
       return;
+    }
     default:
       if (action.startsWith('theme-')) save(next => { next.theme = action.slice(6); });
       if (action.startsWith('stats-')) statsDays = Number(action.slice(6));
@@ -637,34 +690,57 @@ view.addEventListener('input', event => {
   view.querySelector('#journal-results').innerHTML = journalResults();
 });
 
-view.addEventListener('change', async event => {
+view.addEventListener('change', event => {
   const input = event.target;
   if (input.id === 'journal-date' && input.value && input.validity.valid) {
     journalDate = input.value;
     render();
   }
-  if (input.id === 'backup' && input.files[0]) {
-    try {
-      pendingBackup = parseData(await input.files[0].text());
-      openDialog('Restore backup?', '<p>This replaces the habits, groups, journal, notes, and appearance settings on this device.</p>' +
-        '<button class="danger" data-action="restore">Replace with backup</button>');
-    } catch (error) {
-      message(error instanceof SyntaxError ? 'This file is not valid JSON.' : error.message);
-    } finally {
-      input.value = '';
+});
+
+backupInput.addEventListener('change', async () => {
+  const file = backupInput.files[0];
+  if (!file) return;
+  pendingBackup = undefined;
+  try {
+    const backup = parseData(await file.text());
+    if (recovering && !hasPersonalData(backup)) {
+      message('This backup has no habits, groups, journal entries, or notes. Choose another backup or start fresh if available.');
+      return;
     }
+    delete backup.startedFresh;
+    pendingBackup = backup;
+    openDialog('Restore backup?', '<p>This replaces the habits, groups, journal, notes, and appearance settings on this device.</p>' +
+      '<button class="danger" data-action="restore">Replace with backup</button>');
+  } catch (error) {
+    message(error instanceof SyntaxError ? 'This file is not valid JSON.' : error.message);
+  } finally {
+    backupInput.value = '';
   }
 });
 
 window.addEventListener('storage', event => {
   if (event.key === storageKey || event.key === null) {
     load();
-    if (!['journal-text', 'notes-text'].includes(document.activeElement?.id)) render({ keepScroll: true });
+    if (recovering && dialog.open) dialog.close();
+    if (recovering || !['journal-text', 'notes-text'].includes(document.activeElement?.id)) {
+      message('');
+      render({ keepScroll: true });
+    }
   }
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden || today() === latestToday) return;
+  if (document.hidden) return;
+  const wasRecovering = recovering;
+  const wasReadOnly = readOnly;
+  load();
+  if (recovering !== wasRecovering || readOnly !== wasReadOnly) {
+    if (recovering && dialog.open) dialog.close();
+    message('');
+    render({ keepScroll: true });
+  }
+  if (today() === latestToday) return;
   if (dateKey(anchor) === latestToday) anchor = new Date();
   if (journalDate === latestToday) journalDate = today();
   latestToday = today();

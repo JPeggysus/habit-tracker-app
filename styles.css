@@ -239,3 +239,8 @@ dialog form > *, dialog > p { margin-bottom: 10px; }
 }
 .rating-range input, #rating-value { width: 100%; }
 #rating-value { display: block; }
+
+
+nav[hidden] { display: none; }
+.recovery { max-width: 530px; margin-inline: auto; }
+.recovery h1 { font-size: clamp(1.45rem, 5vw, 2rem); letter-spacing: -.025em; line-height: 1.2; }
