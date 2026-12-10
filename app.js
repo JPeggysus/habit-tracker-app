@@ -69,6 +69,14 @@ function segments(group, items, active) {
       (action === active) + '">' + label + '</button>').join('') + '</div>';
 }
 
+function habitSections(habits) {
+  const sections = [{ id: null, name: 'Ungrouped', habits: [] },
+    ...data.groups.map(group => ({ ...group, habits: [] }))];
+  const byId = new Map(sections.map(section => [section.id, section]));
+  habits.forEach(habit => byId.get(habit.groupId).habits.push(habit));
+  return sections;
+}
+
 function renderHabits() {
   const days = periodDays(anchor, mode);
   const first = days[0];
@@ -102,6 +110,14 @@ function renderHabits() {
       aria-label="${escapeText(habit.name + ', ' + longDate(key) + ': ' + label)}"
       ${rating ? 'aria-haspopup="dialog"' : ''}>${symbol}</button></td>`;
   };
+  const rows = habitSections(habits).filter(section => section.habits.length).map(section => `
+    <tbody>
+      ${data.groups.length ? `<tr class="grid-group"><th scope="rowgroup">${escapeText(section.name)}</th>
+        <td colspan="${days.length}"></td></tr>` : ''}
+      ${section.habits.map((habit, index) => `<tr><th scope="row"><button class="row-name"
+        data-action="edit" data-id="${escapeText(habit.id)}">${dot(index)}<span>${escapeText(habit.name)}</span></button></th>
+        ${days.map(date => renderCell(habit, date)).join('')}</tr>`).join('')}
+    </tbody>`).join('');
   return `
     <section class="heading"><div><p class="eyebrow">${escapeText(fmt(new Date(), { weekday: 'long', month: 'long', day: 'numeric' }))}</p>
       <h1>Habits</h1></div><button class="primary" data-action="add">＋ Add habit</button></section>
@@ -120,9 +136,7 @@ function renderHabits() {
       </div>
       <div class="grid-scroll ${mode}" tabindex="0" aria-label="Habit calendar">
         <table><thead><tr><th scope="col">Habit</th>${headers}</tr></thead>
-        <tbody>${habits.map((habit, index) => '<tr><th scope="row"><button class="row-name" data-action="edit" data-id="' +
-          escapeText(habit.id) + '">' + dot(index) + '<span>' + escapeText(habit.name) + '</span></button></th>' +
-          days.map(date => renderCell(habit, date)).join('') + '</tr>').join('')}</tbody></table>
+        ${rows}</table>
       </div>
       ${habits.length ? '' : '<div class="empty"><span aria-hidden="true">✓</span><h3>No active habits yet</h3><p>Add a habit to start tracking it.</p><button class="secondary" data-action="add">Add first habit</button></div>'}
       <footer class="legend"><span><b class="done">✓</b> Done</span><span><b class="missed">×</b> Missed</span><span><b>·</b> Blank</span>
@@ -252,26 +266,67 @@ function openDialog(title, content) {
   if (!dialog.open) dialog.showModal();
 }
 
-function renderManager() {
-  const list = data.habits.filter(habit => habit.archived === showArchived);
-  openDialog('Manage habits', segments('Habit status', [['active', 'Active'], ['archived', 'Archived']],
-    showArchived ? 'archived' : 'active') +
-    '<div class="manage-list">' + (list.map((habit, index) => {
-      const id = escapeText(habit.id);
-      return '<div class="manage-row"><button class="row-name" data-action="edit" data-id="' + id + '">' +
-        dot(index) + '<span>' + escapeText(habit.name) + '</span></button>' +
-        (showArchived ? '' : '<button class="icon" data-action="up" data-id="' + id +
-          '" aria-label="Move ' + escapeText(habit.name) + ' up"' + (index === 0 ? ' disabled' : '') +
-          '>↑</button><button class="icon" data-action="down" data-id="' + id +
-          '" aria-label="Move ' + escapeText(habit.name) + ' down"' + (index === list.length - 1 ? ' disabled' : '') +
-          '>↓</button>') + '</div>';
-    }).join('') || '<p class="muted">No ' + (showArchived ? 'archived' : 'active') + ' habits.</p>') +
-    '</div><button class="primary" data-action="add">＋ Add habit</button>');
+function orderButtons(item, index, total, prefix = '') {
+  return ['up', 'down'].map((direction, offset) => `<button class="icon"
+    data-action="${prefix}${direction}" data-id="${escapeText(item.id)}"
+    aria-label="${escapeText('Move ' + (prefix ? 'group ' : '') + item.name + ' ' + direction)}"
+    ${index === (offset === 0 ? 0 : total - 1) ? 'disabled' : ''}>${offset === 0 ? '↑' : '↓'}</button>`).join('');
 }
 
-function editHabit(habit) {
+function renderManager(previousButton) {
+  const list = data.habits.filter(habit => habit.archived === showArchived);
+  const sections = habitSections(list).filter(section => section.habits.length || (!showArchived && section.id));
+  openDialog('Manage habits', `
+    <div class="manager-toolbar">
+      ${segments('Habit status', [['active', 'Active'], ['archived', 'Archived']], showArchived ? 'archived' : 'active')}
+      ${showArchived ? '' : '<button class="secondary" data-action="add-group">＋ Add group</button>'}
+    </div>
+    <div class="manage-list">
+      ${sections.map(section => `<section class="manage-section">
+        ${data.groups.length ? `<div class="manage-row manage-group">
+          ${section.id && !showArchived ? `<button class="row-name" data-action="edit-group" data-id="${escapeText(section.id)}"
+            aria-label="${escapeText('Edit group ' + section.name)}"><span>${escapeText(section.name)}</span></button>
+            ${orderButtons(section, data.groups.findIndex(group => group.id === section.id), data.groups.length, 'group-')}`
+            : `<h3>${escapeText(section.name)}</h3>`}
+        </div>` : ''}
+        ${section.habits.map((habit, index) => `<div class="manage-row"><button class="row-name"
+          data-action="edit" data-id="${escapeText(habit.id)}">${dot(index)}<span>${escapeText(habit.name)}</span></button>
+          ${showArchived ? '' : orderButtons(habit, index, section.habits.length)}
+        </div>`).join('') || '<p class="muted manage-empty">No habits in this group.</p>'}
+      </section>`).join('') || `<p class="muted">No ${showArchived ? 'archived' : 'active'} habits.</p>`}
+    </div>
+    <button class="primary" data-action="add">＋ Add habit</button>`);
+  if (previousButton) {
+    const { id, action } = previousButton.dataset;
+    const buttons = [...dialog.querySelectorAll('button[data-id]')].filter(button => button.dataset.id === id);
+    (buttons.find(button => button.dataset.action === action && !button.disabled) ?? buttons[0])?.focus();
+  }
+}
+
+function editGroup(group) {
+  openDialog(group ? 'Edit group' : 'New group', `
+    <form id="group-form" data-id="${escapeText(group?.id ?? '')}">
+      <label for="group-name">Group name</label>
+      <input type="text" id="group-name" name="name" value="${escapeText(group?.name ?? '')}" required placeholder="e.g. Sleep">
+      <div class="actions">
+        <button class="primary" type="submit">${group ? 'Save group' : 'Add group'}</button>
+        ${group ? `<button class="secondary" type="button" data-action="confirm-remove-group"
+          data-id="${escapeText(group.id)}">Remove group</button>` : ''}
+      </div>
+    </form>`);
+  dialog.querySelector('#group-name').focus();
+}
+
+function swapNeighbors(items, item, neighbor) {
+  if (!neighbor) return;
+  const from = items.indexOf(item);
+  const to = items.indexOf(neighbor);
+  [items[from], items[to]] = [items[to], items[from]];
+}
+
+function editHabit(habit, fromManager) {
   openDialog(habit ? 'Edit habit' : 'New habit', `
-    <form id="habit-form" data-id="${escapeText(habit?.id || '')}">
+    <form id="habit-form" data-id="${escapeText(habit?.id || '')}" data-from-manager="${fromManager}">
       <label for="habit-name">Habit name</label>
       <input id="habit-name" name="name" value="${escapeText(habit?.name || '')}" required autofocus placeholder="e.g. Read for 10 minutes">
       ${habit ? '' : `<label for="habit-tracking">Tracking type</label>
@@ -279,7 +334,13 @@ function editHabit(habit) {
         <option value="check">Check or X</option>
         <option value="rating">1–10 rating</option>
       </select>`}
-      <div class="actions"><button class="primary" type="submit">${habit ? 'Save name' : 'Add habit'}</button>
+      ${data.groups.length ? `<label for="habit-group">Group</label>
+      <select id="habit-group" name="group">
+        <option value="">Ungrouped</option>
+        ${data.groups.map(group => `<option value="${escapeText(group.id)}"
+          ${group.id === habit?.groupId ? 'selected' : ''}>${escapeText(group.name)}</option>`).join('')}
+      </select>` : ''}
+      <div class="actions"><button class="primary" type="submit">${habit ? (data.groups.length ? 'Save habit' : 'Save name') : 'Add habit'}</button>
       ${habit ? `<button class="secondary" type="button" data-action="archive" data-id="${escapeText(habit.id)}">${habit.archived ? 'Unarchive' : 'Archive'}</button>
       <button class="danger" type="button" data-action="confirm-delete" data-id="${escapeText(habit.id)}">Delete</button>` : ''}</div>
     </form>`);
@@ -313,24 +374,47 @@ document.body.addEventListener('click', async event => {
     case 'week': case 'month': mode = action; break;
     case 'previous': case 'next': anchor = movePeriod(anchor, mode, action === 'previous' ? -1 : 1); break;
     case 'today': anchor = new Date(); break;
-    case 'add': editHabit(); return;
+    case 'add': editHabit(null, dialog.contains(button)); return;
     case 'edit': {
       const habit = data.habits.find(item => item.id === id);
-      if (habit) editHabit(habit);
+      if (habit) editHabit(habit, dialog.contains(button));
       return;
     }
     case 'close': dialog.close(); return;
     case 'manage': showArchived = false; renderManager(); return;
     case 'active': case 'archived': showArchived = action === 'archived'; renderManager(); return;
+    case 'add-group': editGroup(); return;
+    case 'edit-group': {
+      const group = data.groups.find(item => item.id === id);
+      if (group) editGroup(group);
+      return;
+    }
+    case 'confirm-remove-group':
+      openDialog('Remove group?', `<p>Habits in this group will move to Ungrouped and keep their history.</p>
+        <div class="actions"><button class="secondary" data-action="edit-group" data-id="${escapeText(id)}">Cancel</button>
+        <button class="danger" data-action="remove-group" data-id="${escapeText(id)}">Remove group</button></div>`);
+      return;
+    case 'remove-group':
+      if (save(next => {
+        next.groups = next.groups.filter(group => group.id !== id);
+        for (const habit of next.habits) if (habit.groupId === id) habit.groupId = null;
+      })) { render({ keepScroll: true }); renderManager(); }
+      return;
+    case 'group-up': case 'group-down':
+      if (save(next => {
+        const group = next.groups.find(item => item.id === id);
+        if (!group) return;
+        const index = next.groups.indexOf(group);
+        swapNeighbors(next.groups, group, next.groups[index + (action === 'group-up' ? -1 : 1)]);
+      })) { render({ keepScroll: true }); renderManager(button); }
+      return;
     case 'up': case 'down':
       if (updateHabit(id, (habit, next) => {
-        const active = next.habits.filter(item => !item.archived);
-        const neighbor = active[active.indexOf(habit) + (action === 'up' ? -1 : 1)];
-        if (!neighbor) return;
-        const from = next.habits.indexOf(habit);
-        const to = next.habits.indexOf(neighbor);
-        [next.habits[from], next.habits[to]] = [next.habits[to], next.habits[from]];
-      })) { render({ keepScroll: true }); renderManager(); }
+        if (habit.archived) return;
+        const peers = next.habits.filter(item => !item.archived && item.groupId === habit.groupId);
+        const neighbor = peers[peers.indexOf(habit) + (action === 'up' ? -1 : 1)];
+        swapNeighbors(next.habits, habit, neighbor);
+      })) { render({ keepScroll: true }); renderManager(button); }
       return;
     case 'archive':
       if (updateHabit(id, habit => { habit.archived = !habit.archived; })) dialog.close();
@@ -423,11 +507,33 @@ dialog.addEventListener('submit', event => {
   const name = fields.get('name').trim();
   if (!name) { form.querySelector('input').focus(); return; }
   const id = form.dataset.id;
-  const ok = id ? updateHabit(id, habit => { habit.name = name; }) : save(next => {
-    next.habits.push({ id: crypto.randomUUID(), name, tracking: fields.get('tracking'), archived: false, records: {} });
+  const groupForm = form.id === 'group-form';
+  const ok = save(next => {
+    if (groupForm) {
+      if (!id) next.groups.push({ id: crypto.randomUUID(), name });
+      else {
+        const group = next.groups.find(item => item.id === id);
+        if (group) group.name = name;
+      }
+      return;
+    }
+    const groupId = next.groups.find(group => group.id === fields.get('group'))?.id ?? null;
+    if (!id) {
+      next.habits.push({ id: crypto.randomUUID(), name, groupId, tracking: fields.get('tracking'), archived: false, records: {} });
+      return;
+    }
+    const habit = next.habits.find(item => item.id === id);
+    if (!habit) return;
+    habit.name = name;
+    if (habit.groupId !== groupId && fields.has('group')) {
+      habit.groupId = groupId;
+      next.habits.splice(next.habits.indexOf(habit), 1);
+      next.habits.push(habit);
+    }
   });
   if (ok) {
-    dialog.close();
+    if (groupForm || form.dataset.fromManager === 'true') renderManager();
+    else dialog.close();
     render({ keepScroll: true });
   }
 });
@@ -459,7 +565,7 @@ view.addEventListener('change', async event => {
   if (input.id === 'backup' && input.files[0]) {
     try {
       pendingBackup = parseData(await input.files[0].text());
-      openDialog('Restore backup?', '<p>This replaces the habits, journal, notes, and appearance settings on this device.</p>' +
+      openDialog('Restore backup?', '<p>This replaces the habits, groups, journal, notes, and appearance settings on this device.</p>' +
         '<button class="danger" data-action="restore">Replace with backup</button>');
     } catch (error) {
       message(error instanceof SyntaxError ? 'This file is not valid JSON.' : error.message);

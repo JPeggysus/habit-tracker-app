@@ -146,7 +146,7 @@ input:not([type="file"]), textarea {
   background: var(--bg); border: 1px solid var(--line); border-radius: 11px;
   padding: 9px 11px; min-height: 44px; font-size: 16px;
 }
-textarea, input[type="search"], #habit-name { width: 100%; }
+textarea, input[type="search"], #habit-name, #group-name { width: 100%; }
 textarea { display: block; resize: vertical; }
 .editor-head, .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .editor-head input { min-width: 8.5em; }
@@ -191,7 +191,7 @@ dialog form > *, dialog > p { margin-bottom: 10px; }
 .dialog-notice:empty { display: none; }
 #app-link { width: 100%; }
 
-#habit-tracking {
+#habit-form select {
   display: block;
   width: 100%;
   min-height: 44px;
@@ -208,3 +208,11 @@ dialog form > *, dialog > p { margin-bottom: 10px; }
 .rating-picker button { padding-inline: 0; }
 .rating-picker button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
 .rating-clear { margin-top: 12px; }
+
+
+.grid-group th, .grid-group td { background: var(--mint); }
+.grid-group th { padding: 6px 10px; font-size: .85rem; overflow-wrap: anywhere; }
+.manager-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.manage-section + .manage-section { margin-top: 10px; }
+.manage-group { background: var(--mint); border-radius: 9px; padding-right: 4px; }
+.manage-group h3, .manage-empty { padding: 8px 10px; }
