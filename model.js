@@ -1,5 +1,5 @@
 export const storageKey = 'habit-tracker.data';
-export const emptyData = () => ({ version: 1, habits: [], journal: {}, theme: 'system' });
+export const emptyData = () => ({ version: 2, habits: [], journal: {}, notes: '', theme: 'system' });
 
 export function dateKey(date) {
   return [String(date.getFullYear()).padStart(4, '0'), date.getMonth() + 1, date.getDate()]
@@ -60,6 +60,14 @@ export function summarize(records, today, start = '', end = today) {
   return { done, marked, current, longest, percent: marked ? Math.round(done * 100 / marked) : null };
 }
 
+export function summarizeRatings(records, start, today) {
+  const ratings = Object.entries(records)
+    .filter(([key]) => key >= start && key <= today)
+    .map(([, rating]) => rating);
+  const total = ratings.reduce((sum, rating) => sum + rating, 0);
+  return { count: ratings.length, average: ratings.length ? total / ratings.length : null };
+}
+
 function validDate(key) {
   return typeof key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(key) && dateKey(fromKey(key)) === key;
 }
@@ -70,22 +78,30 @@ function isObject(value) {
 
 export function parseData(raw) {
   const value = JSON.parse(raw);
-  if (!isObject(value) || value.version !== 1 || !Array.isArray(value.habits) ||
-      !isObject(value.journal) || !['system', 'light', 'dark'].includes(value.theme)) {
+  if (!isObject(value) || ![1, 2].includes(value.version) || !Array.isArray(value.habits) ||
+      !isObject(value.journal) || (value.version === 2 && typeof value.notes !== 'string') || !['system', 'light', 'dark'].includes(value.theme)) {
     throw new Error('This file is not a supported Habit Tracker backup.');
   }
+  const legacy = value.version === 1;
   const ids = new Set();
   for (const habit of value.habits) {
-    if (!isObject(habit) || typeof habit.id !== 'string' || !habit.id || ids.has(habit.id) ||
+    const tracking = legacy ? 'check' : habit?.tracking;
+    if (!['check', 'rating'].includes(tracking) || !isObject(habit) || typeof habit.id !== 'string' || !habit.id || ids.has(habit.id) ||
         typeof habit.name !== 'string' || !habit.name.trim() || typeof habit.archived !== 'boolean' ||
         !isObject(habit.records) || !Object.entries(habit.records).every(([key, state]) =>
-          validDate(key) && ['done', 'missed'].includes(state))) {
+          validDate(key) && (tracking === 'check' ? ['done', 'missed'].includes(state) :
+            Number.isInteger(state) && state >= 1 && state <= 10))) {
       throw new Error('The backup contains an invalid habit.');
     }
     ids.add(habit.id);
   }
   if (!Object.entries(value.journal).every(([key, entry]) => validDate(key) && typeof entry === 'string')) {
     throw new Error('The backup contains an invalid journal entry.');
+  }
+  if (legacy) {
+    value.version = 2;
+    value.notes = '';
+    for (const habit of value.habits) habit.tracking = 'check';
   }
   return value;
 }

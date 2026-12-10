@@ -1,5 +1,5 @@
 import {
-  storageKey, emptyData, parseData, dateKey, fromKey, addDays, periodDays, movePeriod, summarize
+  storageKey, emptyData, parseData, dateKey, fromKey, addDays, periodDays, movePeriod, summarize, summarizeRatings
 } from './model.js';
 
 const view = document.querySelector('#view');
@@ -80,8 +80,11 @@ function renderHabits() {
     fmt(last, { month: 'short', day: 'numeric', year: 'numeric' });
   const current = today();
   const habits = data.habits.filter(habit => !habit.archived);
-  const done = habits.filter(habit => habit.records[current] === 'done').length;
-  const progress = habits.length ? Math.round(done * 100 / habits.length) : 0;
+  const checkHabits = habits.filter(habit => habit.tracking === 'check');
+  const ratingHabits = habits.filter(habit => habit.tracking === 'rating');
+  const done = checkHabits.filter(habit => habit.records[current] === 'done').length;
+  const rated = ratingHabits.filter(habit => habit.records[current] !== undefined).length;
+  const progress = checkHabits.length ? Math.round(done * 100 / checkHabits.length) : 0;
   const headers = days.map(date => {
     const key = dateKey(date);
     return '<th scope="col" class="' + (key === current ? 'today' : '') + '">' +
@@ -89,19 +92,23 @@ function renderHabits() {
   }).join('');
   const renderCell = (habit, date) => {
     const key = dateKey(date);
-    const state = habit.records[key] || '';
-    const names = { done: 'Done', missed: 'Missed', '': 'Blank' };
-    const label = habit.name + ', ' + longDate(key) + ': ' + names[state];
-    return '<td class="' + (key === current ? 'today' : '') + '"><button class="cell ' + state +
-      '" data-action="cycle" data-id="' + escapeText(habit.id) + '" data-date="' + key + '" aria-label="' +
-      escapeText(label) + '">' + (state === 'done' ? '✓' : state === 'missed' ? '×' : '·') + '</button></td>';
+    const state = habit.records[key];
+    const rating = habit.tracking === 'rating';
+    const label = rating ? (state === undefined ? 'Unrated' : state + ' out of 10') :
+      ({ done: 'Done', missed: 'Missed' }[state] ?? 'Blank');
+    const symbol = rating ? (state ?? '·') : ({ done: '✓', missed: '×' }[state] ?? '·');
+    return `<td class="${key === current ? 'today' : ''}"><button class="cell ${rating ? (state ? 'rated' : '') : (state ?? '')}"
+      data-action="${rating ? 'rate' : 'cycle'}" data-id="${escapeText(habit.id)}" data-date="${key}"
+      aria-label="${escapeText(habit.name + ', ' + longDate(key) + ': ' + label)}"
+      ${rating ? 'aria-haspopup="dialog"' : ''}>${symbol}</button></td>`;
   };
   return `
     <section class="heading"><div><p class="eyebrow">${escapeText(fmt(new Date(), { weekday: 'long', month: 'long', day: 'numeric' }))}</p>
       <h1>Habits</h1></div><button class="primary" data-action="add">＋ Add habit</button></section>
     <section class="overview" aria-label="Today's progress">
-      <div><h2>Today’s progress</h2><p><strong>${done}</strong> of ${habits.length} habits complete</p></div>
-      <div class="progress-value"><b>${progress}%</b><progress value="${progress}" max="100" aria-label="Today's completion"></progress></div>
+      <div><h2>Today’s progress</h2>${checkHabits.length || !ratingHabits.length ? `<p><strong>${done}</strong> of ${checkHabits.length} habits complete</p>` : ''}
+      ${ratingHabits.length ? `<p><strong>${rated}</strong> of ${ratingHabits.length} habits rated</p>` : ''}</div>
+      ${checkHabits.length || !ratingHabits.length ? `<div class="progress-value"><b>${progress}%</b><progress value="${progress}" max="100" aria-label="Today's completion"></progress></div>` : ''}
     </section>
     <section class="panel">
       <div class="toolbar">${segments('Calendar view', [['week', 'Week'], ['month', 'Month']], mode)}
@@ -118,7 +125,8 @@ function renderHabits() {
           days.map(date => renderCell(habit, date)).join('') + '</tr>').join('')}</tbody></table>
       </div>
       ${habits.length ? '' : '<div class="empty"><span aria-hidden="true">✓</span><h3>No active habits yet</h3><p>Add a habit to start tracking it.</p><button class="secondary" data-action="add">Add first habit</button></div>'}
-      <footer class="legend"><span><b class="done">✓</b> Done</span><span><b class="missed">×</b> Missed</span><span><b>·</b> Blank</span></footer>
+      <footer class="legend"><span><b class="done">✓</b> Done</span><span><b class="missed">×</b> Missed</span><span><b>·</b> Blank</span>
+      ${ratingHabits.length ? '<span><b>1–10</b> Rating</span>' : ''}</footer>
     </section>
     <div class="section-end"><button class="plain" data-action="manage">Manage habits</button></div>`;
 }
@@ -148,22 +156,42 @@ function renderJournal() {
     <div id="journal-results">${journalResults()}</div></section>`;
 }
 
+function renderNotes() {
+  return `
+    <section class="heading"><div><h1>Notes</h1><p class="muted">Reminders and instructions for yourself.</p></div></section>
+    <section class="panel pad">
+      <label class="sr-only" for="notes-text">Personal notes</label>
+      <textarea id="notes-text" rows="10" placeholder="e.g. Keep my phone away while I work.">${'\n' + escapeText(data.notes)}</textarea>
+      <p class="muted save-caption" id="notes-save">Changes save as you type.</p>
+    </section>`;
+}
+
+function ratingStats(habit, start, current) {
+  const { count, average } = summarizeRatings(habit.records, start, current);
+  return `<dl><div><dt>Average rating</dt><dd>${average === null ? '—' : average.toFixed(1) + '/10'}</dd></div>
+    <div><dt>Days rated</dt><dd>${count}</dd></div></dl>`;
+}
+
 function renderStats() {
   const current = today();
   const start = statsDays ? dateKey(addDays(fromKey(current), 1 - statsDays)) : '';
-  const stats = data.habits.map(habit => ({ habit, ...summarize(habit.records, current, start) }));
-  const done = stats.reduce((total, habit) => total + habit.done, 0);
-  const marked = stats.reduce((total, habit) => total + habit.marked, 0);
+  const stats = data.habits.map(habit => ({
+    habit,
+    check: habit.tracking === 'check' ? summarize(habit.records, current, start) : null
+  }));
+  const done = stats.reduce((total, { check }) => total + (check?.done ?? 0), 0);
+  const marked = stats.reduce((total, { check }) => total + (check?.marked ?? 0), 0);
   return `
-    <section class="heading"><div><h1>Statistics</h1><p class="muted">Completion and consecutive days.</p></div></section>
+    <section class="heading"><div><h1>Statistics</h1><p class="muted">Completion, streaks and ratings.</p></div></section>
     <section class="overview"><div><h2>Overall completion</h2><p>${done} of ${marked} marked days complete</p></div>
       <div class="progress-value"><b>${marked ? Math.round(done * 100 / marked) + '%' : '—'}</b></div></section>
     <section class="panel pad"><div class="toolbar flush"><h2>By habit</h2>
-      ${segments('Completion period', [['stats-7', '7 days'], ['stats-30', '30 days'], ['stats-0', 'All time']], 'stats-' + statsDays)}</div>
-      ${stats.map(({ habit, percent, current, longest }, index) => `<article class="stat-row">
+      ${segments('Statistics period', [['stats-7', '7 days'], ['stats-30', '30 days'], ['stats-0', 'All time']], 'stats-' + statsDays)}</div>
+      ${stats.map(({ habit, check }, index) => `<article class="stat-row">
         <h3>${dot(index)} ${escapeText(habit.name)} ${habit.archived ? '<small>Archived</small>' : ''}</h3>
-        <dl><div><dt>Completion</dt><dd>${percent === null ? '—' : percent + '%'}</dd></div>
-        <div><dt>Current streak</dt><dd>${current}d</dd></div><div><dt>Best streak</dt><dd>${longest}d</dd></div></dl></article>`).join('') ||
+        ${check ? `<dl><div><dt>Completion</dt><dd>${check.percent === null ? '—' : check.percent + '%'}</dd></div>
+        <div><dt>Current streak</dt><dd>${check.current}d</dd></div><div><dt>Best streak</dt><dd>${check.longest}d</dd></div></dl>`
+          : ratingStats(habit, start, current)}</article>`).join('') ||
         '<p class="muted">Add a habit to see its statistics here.</p>'}
       <p class="muted">Completion uses marked days through today. A missed or blank past day breaks a streak. Streaks use your full history.</p>
     </section>`;
@@ -205,7 +233,7 @@ function render(options = {}) {
     if (tab.dataset.page === page) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
   });
-  view.innerHTML = ({ habits: renderHabits, journal: renderJournal, stats: renderStats, settings: renderSettings })[page]();
+  view.innerHTML = ({ habits: renderHabits, journal: renderJournal, notes: renderNotes, stats: renderStats, settings: renderSettings })[page]();
   const grid = view.querySelector('.grid-scroll');
   if (grid) {
     if (options.keepScroll) grid.scrollLeft = scroll;
@@ -246,6 +274,11 @@ function editHabit(habit) {
     <form id="habit-form" data-id="${escapeText(habit?.id || '')}">
       <label for="habit-name">Habit name</label>
       <input id="habit-name" name="name" value="${escapeText(habit?.name || '')}" required autofocus placeholder="e.g. Read for 10 minutes">
+      ${habit ? '' : `<label for="habit-tracking">Tracking type</label>
+      <select id="habit-tracking" name="tracking">
+        <option value="check">Check or X</option>
+        <option value="rating">1–10 rating</option>
+      </select>`}
       <div class="actions"><button class="primary" type="submit">${habit ? 'Save name' : 'Add habit'}</button>
       ${habit ? `<button class="secondary" type="button" data-action="archive" data-id="${escapeText(habit.id)}">${habit.archived ? 'Unarchive' : 'Archive'}</button>
       <button class="danger" type="button" data-action="confirm-delete" data-id="${escapeText(habit.id)}">Delete</button>` : ''}</div>
@@ -309,6 +342,29 @@ document.body.addEventListener('click', async event => {
     case 'delete':
       if (updateHabit(id, (habit, next) => { next.habits.splice(next.habits.indexOf(habit), 1); })) dialog.close();
       break;
+    case 'rate': {
+      const habit = data.habits.find(item => item.id === id);
+      if (!habit) return;
+      const choice = (value, label) => `<button class="secondary" data-action="set-rating"
+        data-id="${escapeText(id)}" data-date="${date}" data-rating="${value}"
+        aria-pressed="${value === (habit.records[date] ?? '')}">${label}</button>`;
+      openDialog('Rate ' + escapeText(habit.name), `<p>${escapeText(longDate(date))}</p>
+        <div class="rating-picker" role="group" aria-label="Choose a rating from 1 to 10">
+        ${Array.from({ length: 10 }, (_, index) => choice(index + 1, index + 1)).join('')}</div>
+        <div class="actions rating-clear">${choice('', 'Clear rating')}</div>`);
+      return;
+    }
+    case 'set-rating':
+      if (updateHabit(id, habit => {
+        if (button.dataset.rating) habit.records[date] = Number(button.dataset.rating);
+        else delete habit.records[date];
+      })) {
+        dialog.close();
+        render({ keepScroll: true });
+        [...view.querySelectorAll('[data-action="rate"]')].find(cell =>
+          cell.dataset.id === id && cell.dataset.date === date)?.focus({ preventScroll: true });
+      }
+      return;
     case 'cycle':
       if (updateHabit(id, habit => {
         const state = habit.records[date];
@@ -363,11 +419,12 @@ document.body.addEventListener('click', async event => {
 dialog.addEventListener('submit', event => {
   event.preventDefault();
   const form = event.target;
-  const name = new FormData(form).get('name').trim();
+  const fields = new FormData(form);
+  const name = fields.get('name').trim();
   if (!name) { form.querySelector('input').focus(); return; }
   const id = form.dataset.id;
   const ok = id ? updateHabit(id, habit => { habit.name = name; }) : save(next => {
-    next.habits.push({ id: crypto.randomUUID(), name, archived: false, records: {} });
+    next.habits.push({ id: crypto.randomUUID(), name, tracking: fields.get('tracking'), archived: false, records: {} });
   });
   if (ok) {
     dialog.close();
@@ -377,6 +434,11 @@ dialog.addEventListener('submit', event => {
 
 view.addEventListener('input', event => {
   const { id, value } = event.target;
+  if (id === 'notes-text') {
+    const saved = save(next => { next.notes = value; });
+    view.querySelector('#notes-save').textContent = saved ? 'Saved on this device.' : storageError;
+    return;
+  }
   if (id === 'search') search = value;
   else if (id === 'journal-text') {
     const saved = save(next => {
@@ -397,7 +459,7 @@ view.addEventListener('change', async event => {
   if (input.id === 'backup' && input.files[0]) {
     try {
       pendingBackup = parseData(await input.files[0].text());
-      openDialog('Restore backup?', '<p>This replaces the habits, journal, and appearance settings on this device.</p>' +
+      openDialog('Restore backup?', '<p>This replaces the habits, journal, notes, and appearance settings on this device.</p>' +
         '<button class="danger" data-action="restore">Replace with backup</button>');
     } catch (error) {
       message(error instanceof SyntaxError ? 'This file is not valid JSON.' : error.message);
@@ -410,7 +472,7 @@ view.addEventListener('change', async event => {
 window.addEventListener('storage', event => {
   if (event.key === storageKey || event.key === null) {
     load();
-    if (page !== 'journal' || document.activeElement?.id !== 'journal-text') render({ keepScroll: true });
+    if (!['journal-text', 'notes-text'].includes(document.activeElement?.id)) render({ keepScroll: true });
   }
 });
 
@@ -419,7 +481,7 @@ document.addEventListener('visibilitychange', () => {
   if (dateKey(anchor) === latestToday) anchor = new Date();
   if (journalDate === latestToday) journalDate = today();
   latestToday = today();
-  render();
+  if (page !== 'notes') render();
 });
 
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);

@@ -139,7 +139,7 @@ nav {
   padding: 6px max(6px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
   border-top: 1px solid var(--line); background: var(--nav); backdrop-filter: blur(10px);
 }
-nav button { width: min(25%, 137px); min-height: 52px; color: var(--muted); font-weight: 650; font-size: .76rem; border-radius: 13px; }
+nav button { width: min(20%, 137px); min-height: 52px; color: var(--muted); font-weight: 650; font-size: .76rem; border-radius: 13px; }
 nav button span { display: block; font-size: 1.23rem; line-height: 1.25; }
 nav button[aria-current="page"] { color: var(--accent); background: var(--mint); }
 input:not([type="file"]), textarea {
@@ -190,3 +190,21 @@ dialog form > *, dialog > p { margin-bottom: 10px; }
 .dialog-notice { color: var(--missed); }
 .dialog-notice:empty { display: none; }
 #app-link { width: 100%; }
+
+#habit-tracking {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+}
+.cell.rated { color: var(--accent); font-weight: 750; font-variant-numeric: tabular-nums; }
+.rating-picker { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.rating-picker button { padding-inline: 0; }
+.rating-picker button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+.rating-clear { margin-top: 12px; }
