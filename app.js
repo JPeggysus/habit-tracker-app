@@ -117,8 +117,8 @@ function renderHabits() {
   };
   const rows = habitSections(habits).filter(section => section.habits.length).map(section => `
     <tbody>
-      ${data.groups.length ? `<tr class="grid-group"><th scope="rowgroup">${escapeText(section.name)}</th>
-        <td colspan="${days.length}"></td></tr>` : ''}
+      ${data.groups.length ? `<tr class="grid-group"><th scope="rowgroup" colspan="${days.length + 1}">
+        <span>${escapeText(section.name)}</span></th></tr>` : ''}
       ${section.habits.map((habit, index) => `<tr><th scope="row"><button class="row-name"
         data-action="edit" data-id="${escapeText(habit.id)}">${dot(index)}<span>${escapeText(habit.name)}</span></button></th>
         ${days.map(date => renderCell(habit, date)).join('')}</tr>`).join('')}
@@ -140,7 +140,7 @@ function renderHabits() {
         <button class="icon" aria-label="Next ${mode}" data-action="next">›</button>
       </div>
       <div class="grid-scroll ${mode}" tabindex="0" aria-label="Habit calendar">
-        <table><thead><tr><th scope="col">Habit</th>${headers}</tr></thead>
+        <table style="--calendar-days: ${days.length}"><thead><tr><th scope="col">Habit</th>${headers}</tr></thead>
         ${rows}</table>
       </div>
       ${habits.length ? '' : '<div class="empty"><span aria-hidden="true">✓</span><h3>No active habits yet</h3><p>Add a habit to start tracking it.</p><button class="secondary" data-action="add">Add first habit</button></div>'}
@@ -256,9 +256,13 @@ function render(options = {}) {
   const grid = view.querySelector('.grid-scroll');
   if (grid) {
     if (options.keepScroll) grid.scrollLeft = scroll;
-    else if (mode === 'month') {
+    else {
       const current = grid.querySelector('thead .today');
-      if (current) grid.scrollLeft = Math.max(0, current.offsetLeft - grid.clientWidth / 2);
+      if (current && (mode === 'month' || current.offsetLeft + current.offsetWidth > grid.clientWidth)) {
+        const labelWidth = grid.querySelector('thead th').offsetWidth;
+        const center = (grid.clientWidth + labelWidth - current.offsetWidth) / 2;
+        grid.scrollLeft = Math.max(0, current.offsetLeft - center);
+      }
     }
   }
   if (storageError) message(storageError);
