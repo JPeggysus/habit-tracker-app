@@ -1,6 +1,6 @@
 import {
   storageKey, emptyData, parseData, dateKey, fromKey, addDays, periodDays, movePeriod, summarize, summarizeRatings,
-  defaultRatingRange, validRatingRange, ratingInRange, subHabitsUnlocked
+  defaultRatingRange, validRatingRange, ratingInRange, subHabitsUnlocked, validDate
 } from './model.js';
 
 const view = document.querySelector('#view');
@@ -21,9 +21,10 @@ let search = '';
 let statsDays = 7;
 let showArchived = false;
 let latestToday = dateKey(new Date());
+let taskUndo;
 
 function hasPersonalData(state) {
-  return state.habits.length > 0 || state.groups.length > 0 || Boolean(state.notes.trim()) ||
+  return state.habits.length > 0 || state.groups.length > 0 || state.tasks.length > 0 || Boolean(state.notes.trim()) ||
     Object.values(state.journal).some(entry => entry.trim());
 }
 
@@ -81,6 +82,7 @@ const colors = ['sage', 'plum', 'sand', 'sky'];
 const dot = index => '<span class="dot ' + colors[index % colors.length] + '" aria-hidden="true"></span>';
 
 function message(text) {
+  taskUndo = undefined;
   notice.textContent = dialog.open ? '' : text;
   const dialogNotice = dialog.querySelector('.dialog-notice');
   if (dialogNotice) dialogNotice.textContent = dialog.open ? text : '';
@@ -105,6 +107,23 @@ function habitSections(habits) {
   return sections;
 }
 
+const taskMarks = { '': { symbol: '·', label: 'Open' }, done: { symbol: '✓', label: 'Done' },
+  missed: { symbol: '×', label: 'Skipped' } };
+
+function renderTasks(date, tasks) {
+  if (!tasks.length) return '';
+  return `<section class="panel task-panel" aria-labelledby="tasks-heading">
+    <header><h2 id="tasks-heading">Tasks</h2>
+      <p>${escapeText(fmt(fromKey(date), { weekday: 'short', month: 'short', day: 'numeric' }))}</p></header>
+    <ul>${tasks.map(({ id, name, status }) => `<li>
+      <button class="cell ${status}" data-action="cycle-task" data-id="${escapeText(id)}"
+        aria-label="${escapeText(name + ': ' + taskMarks[status].label)}">${taskMarks[status].symbol}</button>
+      <button class="task-name" data-action="edit-task" data-id="${escapeText(id)}"
+        aria-label="${escapeText('Edit task: ' + name)}" aria-haspopup="dialog">${escapeText(name)}</button>
+    </li>`).join('')}</ul>
+  </section>`;
+}
+
 function renderHabits() {
   const days = periodDays(anchor, mode);
   const first = days[0];
@@ -115,6 +134,13 @@ function renderHabits() {
       fmt(first, { month: 'short', day: 'numeric' })) + ' – ' +
     fmt(last, { month: 'short', day: 'numeric', year: 'numeric' });
   const current = today();
+  const selected = dateKey(anchor);
+  const taskDays = new Map();
+  const selectedTasks = [];
+  for (const task of data.tasks) {
+    if (task.date === selected) selectedTasks.push(task);
+    taskDays.set(task.date, taskDays.get(task.date) || task.status === '');
+  }
   const habits = data.habits.filter(habit => !habit.archived);
   const checkHabits = habits.filter(habit => habit.tracking === 'check');
   const ratingHabits = habits.filter(habit => habit.tracking === 'rating');
@@ -123,8 +149,15 @@ function renderHabits() {
   const progress = checkHabits.length ? Math.round(done * 100 / checkHabits.length) : 0;
   const headers = days.map(date => {
     const key = dateKey(date);
-    return '<th scope="col" class="' + (key === current ? 'today' : '') + '">' +
-      '<span>' + fmt(date, { weekday: 'short' }).slice(0, 2) + '</span><b>' + date.getDate() + '</b></th>';
+    const hasOpenTasks = taskDays.get(key);
+    const state = hasOpenTasks === undefined ? '' : !hasOpenTasks ? 'settled' : key < current ? 'overdue' : 'open';
+    const label = { settled: ', tasks dealt with', overdue: ', overdue tasks', open: ', open tasks' }[state] ?? '';
+    return `<th scope="col" class="date-column ${key === current ? 'today' : ''}">
+      <button class="date-picker ${state}" data-action="select-date" data-date="${key}"
+        aria-label="${escapeText(longDate(key) + label)}" aria-pressed="${key === selected}"
+        ${key === current ? 'aria-current="date"' : ''}>
+        <span>${fmt(date, { weekday: 'short' }).slice(0, 2)}</span><b>${date.getDate()}</b>
+      </button></th>`;
   }).join('');
   const renderCell = (habit, date) => {
     const key = dateKey(date);
@@ -148,8 +181,11 @@ function renderHabits() {
         ${days.map(date => renderCell(habit, date)).join('')}</tr>`).join('')}
     </tbody>`).join('');
   return `
-    <section class="heading"><div><p class="eyebrow">${escapeText(fmt(new Date(), { weekday: 'long', month: 'long', day: 'numeric' }))}</p>
-      <h1>Habits</h1></div><button class="primary" data-action="add">＋ Add habit</button></section>
+    <section class="heading habit-heading"><div><p class="eyebrow">${escapeText(fmt(new Date(), { weekday: 'long', month: 'long', day: 'numeric' }))}</p>
+      <h1>Habits</h1></div><div class="habit-actions">
+      <button class="primary" data-action="add">＋ Add habit</button>
+      <button class="secondary" data-action="add-task" aria-haspopup="dialog">＋ Add task</button>
+      </div></section>
     <section class="overview" aria-label="Today's progress">
       <div><h2>Today’s progress</h2>${checkHabits.length || !ratingHabits.length ? `<p><strong>${done}</strong> of ${checkHabits.length} habits complete</p>` : ''}
       ${ratingHabits.length ? `<p><strong>${rated}</strong> of ${ratingHabits.length} habits rated</p>` : ''}</div>
@@ -168,10 +204,9 @@ function renderHabits() {
         ${rows}</table>
       </div>
       ${habits.length ? '' : '<div class="empty"><span aria-hidden="true">✓</span><h3>No active habits yet</h3><p>Add a habit to start tracking it.</p><button class="secondary" data-action="add">Add first habit</button></div>'}
-      <footer class="legend"><span><b class="done">✓</b> Done</span><span><b class="missed">×</b> Missed</span><span><b>·</b> Blank</span>
-      ${ratingHabits.length ? '<span>Number = rating</span>' : ''}</footer>
     </section>
-    <div class="section-end"><button class="plain" data-action="manage">Manage habits</button></div>`;
+    <div class="section-end"><button class="plain" data-action="manage">Manage habits</button></div>
+    ${renderTasks(selected, selectedTasks)}`;
 }
 
 function journalResults() {
@@ -305,11 +340,11 @@ function render(options = {}) {
   if (grid) {
     if (options.keepScroll) grid.scrollLeft = scroll;
     else {
-      const current = grid.querySelector('thead .today');
-      if (current && (mode === 'month' || current.offsetLeft + current.offsetWidth > grid.clientWidth)) {
+      const selected = grid.querySelector('.date-picker[aria-pressed="true"]')?.closest('th');
+      if (selected && (mode === 'month' || selected.offsetLeft + selected.offsetWidth > grid.clientWidth)) {
         const labelWidth = grid.querySelector('thead th').offsetWidth;
-        const center = (grid.clientWidth + labelWidth - current.offsetWidth) / 2;
-        grid.scrollLeft = Math.max(0, current.offsetLeft - center);
+        const center = (grid.clientWidth + labelWidth - selected.offsetWidth) / 2;
+        grid.scrollLeft = Math.max(0, selected.offsetLeft - center);
       }
     }
   }
@@ -321,6 +356,100 @@ function openDialog(title, content) {
     '</h2><button class="icon" data-action="close" aria-label="Close">×</button></div>' + content + '<p class="dialog-notice" role="status"></p>';
   dialog.setAttribute('aria-labelledby', 'dialog-title');
   if (!dialog.open) dialog.showModal();
+}
+
+function editTask(task) {
+  const id = escapeText(task?.id ?? '');
+  openDialog(task ? 'Edit task' : 'Add task', `<form id="task-form" data-id="${id}">
+    <label for="task-name">Task</label>
+    <input id="task-name" name="name" required value="${escapeText(task?.name ?? '')}">
+    ${task ? '' : `<label for="task-date">Date</label>
+      <input id="task-date" type="date" name="date" required value="${dateKey(anchor)}">`}
+    <div class="actions">
+      <button class="primary" type="submit">${task ? 'Save' : 'Add task'}</button>
+      ${task ? `<button class="secondary" type="button" data-action="reschedule-task" data-id="${id}">Reschedule</button>
+        <button class="danger" type="button" data-action="delete-task" data-id="${id}">Delete</button>` : ''}
+    </div>
+  </form>`);
+  dialog.querySelector('#task-name').focus();
+}
+
+const tomorrow = () => dateKey(addDays(new Date(), 1));
+
+function rescheduleTask(task) {
+  const id = escapeText(task.id);
+  const nextDay = tomorrow();
+  openDialog('Reschedule task', `<form id="reschedule-form" data-id="${id}">
+    <div class="actions">
+      <button class="secondary" type="button" data-action="task-tomorrow" data-id="${id}">Tomorrow</button>
+    </div>
+    <label for="task-date">Choose a date</label>
+    <input id="task-date" type="date" name="date" min="${nextDay}" required value="${task.date > nextDay ? task.date : nextDay}">
+    <div class="actions"><button class="primary" type="submit">Move task</button></div>
+  </form>`);
+}
+
+function focusTask(id, action, preventScroll = true) {
+  const target = [...view.querySelectorAll(`[data-action="${action}"]`)].find(button => button.dataset.id === id)
+    ?? view.querySelector('.date-picker[aria-pressed="true"]');
+  target?.focus({ preventScroll });
+}
+
+function changeTaskDate(id, date) {
+  if (!validDate(date) || date < tomorrow()) {
+    message('Choose a future date.');
+    return;
+  }
+  let previousDate;
+  if (!save(next => {
+    const task = next.tasks.find(item => item.id === id);
+    if (!task) return false;
+    previousDate = task.date;
+    task.date = date;
+  })) return;
+  dialog.close();
+  render({ keepScroll: true });
+  focusTask(id, 'edit-task');
+  if (previousDate !== date) offerTaskUndo('Task moved.', { id, date, previousDate });
+}
+
+function deleteTask(id) {
+  let removed;
+  let index;
+  if (!save(next => {
+    index = next.tasks.findIndex(item => item.id === id);
+    if (index < 0) return false;
+    [removed] = next.tasks.splice(index, 1);
+    if (!hasPersonalData(next)) next.startedFresh = true;
+  })) return;
+  dialog.close();
+  render({ keepScroll: true });
+  focusTask(id, 'edit-task');
+  offerTaskUndo('Task deleted.', { id, removed, index });
+}
+
+function offerTaskUndo(text, change) {
+  message(text + ' ');
+  taskUndo = change;
+  const button = document.createElement('button');
+  button.textContent = 'Undo';
+  button.dataset.action = 'undo-task';
+  notice.append(button);
+}
+
+function undoTask() {
+  const change = taskUndo;
+  if (!change) return;
+  const undone = save(next => {
+    const task = next.tasks.find(item => item.id === change.id);
+    if (change.removed && !task) next.tasks.splice(change.index, 0, change.removed);
+    else if (!change.removed && task?.date === change.date) task.date = change.previousDate;
+    else return false;
+  });
+  if (undone) {
+    render({ keepScroll: true });
+    focusTask(change.id, 'edit-task');
+  } else if (!storageError) message('This task has already changed.');
 }
 
 function orderButtons(item, index, total, prefix = '') {
@@ -497,6 +626,7 @@ function setDailyRecord(id, date, tracking, value) {
 }
 
 function changePage(next) {
+  if (next === 'habits' && page !== next) anchor = new Date();
   page = next;
   render();
   window.scrollTo(0, 0);
@@ -516,7 +646,34 @@ document.body.addEventListener('click', async event => {
     case 'week': case 'month': mode = action; break;
     case 'previous': case 'next': anchor = movePeriod(anchor, mode, action === 'previous' ? -1 : 1); break;
     case 'today': anchor = new Date(); break;
+    case 'select-date':
+      anchor = fromKey(date);
+      render({ keepScroll: true });
+      view.querySelector('.date-picker[aria-pressed="true"]').focus({ preventScroll: true });
+      return;
     case 'add': editHabit(null, dialog.contains(button)); return;
+    case 'add-task': editTask(); return;
+    case 'edit-task': case 'reschedule-task': {
+      const task = data.tasks.find(item => item.id === id);
+      if (task) {
+        if (action === 'edit-task') editTask(task);
+        else rescheduleTask(task);
+      }
+      return;
+    }
+    case 'task-tomorrow': changeTaskDate(id, tomorrow()); return;
+    case 'delete-task': deleteTask(id); return;
+    case 'undo-task': undoTask(); return;
+    case 'cycle-task':
+      if (save(next => {
+        const task = next.tasks.find(item => item.id === id);
+        if (!task) return false;
+        task.status = { '': 'done', done: 'missed', missed: '' }[task.status];
+      })) {
+        render({ keepScroll: true });
+        focusTask(id, 'cycle-task');
+      }
+      return;
     case 'edit': {
       const habit = data.habits.find(item => item.id === id);
       if (habit) editHabit(habit, dialog.contains(button));
@@ -680,9 +837,36 @@ dialog.addEventListener('submit', event => {
     setDailyRecord(form.dataset.id, form.dataset.date, 'rating', Number(fields.get('rating')));
     return;
   }
+  if (form.id === 'reschedule-form') {
+    changeTaskDate(form.dataset.id, fields.get('date'));
+    return;
+  }
   const name = fields.get('name').trim();
   if (!name) { form.querySelector('input').focus(); return; }
   const id = form.dataset.id;
+  if (form.id === 'task-form') {
+    const date = fields.get('date');
+    if (!id && !validDate(date)) {
+      message('Choose a valid date.');
+      return;
+    }
+    const taskId = id || crypto.randomUUID();
+    if (save(next => {
+      if (!id) next.tasks.push({ id: taskId, name, date, status: '' });
+      else {
+        const task = next.tasks.find(item => item.id === id);
+        if (!task) return false;
+        task.name = name;
+      }
+    })) {
+      dialog.close();
+      const stayOnDate = Boolean(id) || date === dateKey(anchor);
+      if (!id) anchor = fromKey(date);
+      render({ keepScroll: stayOnDate });
+      focusTask(taskId, 'edit-task', Boolean(id));
+    }
+    return;
+  }
   const groupForm = form.id === 'group-form';
   const subHabits = [...form.querySelectorAll('[name="sub-habit"]')].map(input => ({
     id: input.dataset.id, name: input.value.trim()
@@ -796,12 +980,12 @@ backupInput.addEventListener('change', async () => {
   try {
     const backup = parseData(await file.text());
     if (recovering && !hasPersonalData(backup)) {
-      message('This backup has no habits, groups, journal entries, or notes. Choose another backup or start fresh if available.');
+      message('This backup has no habits, groups, tasks, journal entries, or notes. Choose another backup or start fresh if available.');
       return;
     }
     delete backup.startedFresh;
     pendingBackup = backup;
-    openDialog('Restore backup?', '<p>This replaces the habits, sub-habits, groups, journal, notes, and appearance settings on this device.</p>' +
+    openDialog('Restore backup?', '<p>This replaces the habits, sub-habits, groups, tasks, journal, notes, and appearance settings on this device.</p>' +
       '<button class="danger" data-action="restore">Replace with backup</button>');
   } catch (error) {
     message(error instanceof SyntaxError ? 'This file is not valid JSON.' : error.message);

@@ -1,5 +1,7 @@
 export const storageKey = 'habit-tracker.data';
-export const emptyData = () => ({ version: 6, habits: [], groups: [], ungroupedIndex: 0, journal: {}, notes: '', theme: 'system' });
+export const emptyData = () => ({
+  version: 7, habits: [], groups: [], ungroupedIndex: 0, tasks: [], journal: {}, notes: '', theme: 'system'
+});
 
 export function dateKey(date) {
   return [String(date.getFullYear()).padStart(4, '0'), date.getMonth() + 1, date.getDate()]
@@ -79,7 +81,7 @@ export function summarizeRatings(records, start, today) {
   return { count: ratings.length, average: ratings.length ? total / ratings.length : null };
 }
 
-function validDate(key) {
+export function validDate(key) {
   return typeof key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(key) && dateKey(fromKey(key)) === key;
 }
 
@@ -107,7 +109,7 @@ function validSubHabits(habit) {
 
 export function parseData(raw) {
   const value = JSON.parse(raw);
-  if (!isObject(value) || ![1, 2, 3, 4, 5, 6].includes(value.version) || !Array.isArray(value.habits) ||
+  if (!isObject(value) || ![1, 2, 3, 4, 5, 6, 7].includes(value.version) || !Array.isArray(value.habits) ||
       !isObject(value.journal) || (value.version >= 2 && typeof value.notes !== 'string') || !['system', 'light', 'dark'].includes(value.theme)) {
     throw new Error('This file is not a supported Habit Tracker backup.');
   }
@@ -161,6 +163,17 @@ export function parseData(raw) {
   if (legacyGroups) {
     for (const habit of value.habits) habit.groupId = null;
   }
-  value.version = 6;
+  if (value.version < 7) value.tasks = [];
+  const taskIds = new Set();
+  if (!Array.isArray(value.tasks)) throw new Error('The backup contains invalid tasks.');
+  for (const task of value.tasks) {
+    if (!isObject(task) || typeof task.id !== 'string' || !task.id || taskIds.has(task.id) ||
+        typeof task.name !== 'string' || !task.name.trim() || !validDate(task.date) ||
+        !['', 'done', 'missed'].includes(task.status)) {
+      throw new Error('The backup contains an invalid task.');
+    }
+    taskIds.add(task.id);
+  }
+  value.version = 7;
   return value;
 }

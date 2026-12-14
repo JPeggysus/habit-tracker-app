@@ -1,6 +1,6 @@
 # Habit Tracker
 
-A static, offline-first habit tracker and daily journal for iPhone. The app stores habits, journal entries, notes and appearance settings in local storage on the device. It has no account, analytics, build step or backend.
+A static, offline-first habit tracker and daily journal for iPhone. The app stores habits, tasks, journal entries, notes and appearance settings in local storage on the device. It has no account, analytics, build step or backend.
 
 ## Deploy on GitHub Pages
 
@@ -26,6 +26,7 @@ Start entering data in the installed app. Safari tabs and Home Screen web apps c
 - **Habits** has Week and Month views. Scroll sideways to reach more dates, use the arrows for other periods, or tap **Today**. When adding a habit, choose **Check or X** or **1–10 rating**. Check-or-X cells cycle through done, missed and blank. Tap a rating cell to pick a score or clear it. To change a rating habit’s scale, tap its name and edit **Minimum** and **Maximum**. Every saved score must fit within the new range before you can save it. Tap a habit name to edit it. **Manage habits** has reorder controls and lets you find and unarchive archived habits. Archiving retains history. Deleting removes the habit and its records.
 - In **Manage habits**, tap **Add group** to create a group such as Sleep. Set a habit’s **Group** when adding or editing it. Use the arrows to reorder habits within their group and to reorder the groups, including **Ungrouped**. Choose **Ungrouped** to move a habit out. Removing a group moves its habits to Ungrouped and keeps their history.
 - Add optional **Sub-habits** when creating or editing any habit. Open a date cell to mark the habit **Done** or enter a score, then check off the sub-habits you did. Switching to Missed or Blank or clearing a score hides the checklist and retains its selections. The calendar shows the main status or score. Backups include sub-habits and their daily selections.
+- Tap a date in **Habits** to see its tasks below the grid. **Add task** sits beside **Add habit** and defaults to the selected date. Tap a task’s mark to cycle through open, done and skipped. The date number turns gray for open tasks today or in the future, red for overdue tasks, and green once all its tasks are done or skipped. Tap a task name to rename, delete or reschedule it. Tasks work offline and are included in JSON backups.
 - **Journal** opens today's entry. Select a date or search and open a past entry. Changes save as you type. Clearing the entry removes it.
 - **Notes** keeps reminders and instructions in one place, without dates. Changes save as you type and are included in JSON backups.
 - **Statistics** shows average scores and days rated for rating habits. For check-or-X habits, completion is completed marks divided by all marked days through today. Blank dates are excluded from percentages. A blank or missed past day breaks a streak. An unmarked today gives you until the end of the day to continue yesterday's streak. Archived habits retain their statistics.
