@@ -244,3 +244,13 @@ dialog form > *, dialog > p { margin-bottom: 10px; }
 nav[hidden] { display: none; }
 .recovery { max-width: 530px; margin-inline: auto; }
 .recovery h1 { font-size: clamp(1.45rem, 5vw, 2rem); letter-spacing: -.025em; line-height: 1.2; }
+
+.sub-habits { min-width: 0; margin-inline: 0; border: 1px solid var(--line); border-radius: 11px; padding: 8px; }
+.sub-habits .muted { margin-top: 8px; font-size: .9rem; }
+.sub-habit-field { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.sub-habit-field input { flex: 1; min-width: 0; }
+.daily-sub-habits { margin-top: 12px; }
+.sub-habit-check { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 6px; }
+.sub-habit-check + .sub-habit-check { border-top: 1px solid var(--line); }
+.sub-habit-check input { flex: none; min-height: 0; width: 20px; height: 20px; margin: 0; padding: 0; accent-color: var(--accent); }
+.sub-habit-check span { min-width: 0; overflow-wrap: anywhere; }

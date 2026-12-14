@@ -1,5 +1,5 @@
 export const storageKey = 'habit-tracker.data';
-export const emptyData = () => ({ version: 5, habits: [], groups: [], ungroupedIndex: 0, journal: {}, notes: '', theme: 'system' });
+export const emptyData = () => ({ version: 6, habits: [], groups: [], ungroupedIndex: 0, journal: {}, notes: '', theme: 'system' });
 
 export function dateKey(date) {
   return [String(date.getFullYear()).padStart(4, '0'), date.getMonth() + 1, date.getDate()]
@@ -87,9 +87,27 @@ function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+export function subHabitsUnlocked(habit, date) {
+  const record = habit.records[date];
+  return habit.tracking === 'rating' ? record !== undefined : record === 'done';
+}
+
+function validSubHabits(habit) {
+  if (!Array.isArray(habit.subHabits) || !isObject(habit.subHabitRecords)) return false;
+  const ids = new Set();
+  for (const subHabit of habit.subHabits) {
+    if (!isObject(subHabit) || typeof subHabit.id !== 'string' || !subHabit.id || ids.has(subHabit.id) ||
+        typeof subHabit.name !== 'string' || !subHabit.name.trim()) return false;
+    ids.add(subHabit.id);
+  }
+  return Object.entries(habit.subHabitRecords).every(([date, selected]) =>
+    validDate(date) && Array.isArray(selected) && new Set(selected).size === selected.length &&
+    selected.every(id => ids.has(id)));
+}
+
 export function parseData(raw) {
   const value = JSON.parse(raw);
-  if (!isObject(value) || ![1, 2, 3, 4, 5].includes(value.version) || !Array.isArray(value.habits) ||
+  if (!isObject(value) || ![1, 2, 3, 4, 5, 6].includes(value.version) || !Array.isArray(value.habits) ||
       !isObject(value.journal) || (value.version >= 2 && typeof value.notes !== 'string') || !['system', 'light', 'dark'].includes(value.theme)) {
     throw new Error('This file is not a supported Habit Tracker backup.');
   }
@@ -124,6 +142,12 @@ export function parseData(raw) {
             ratingInRange(state, range)))) {
       throw new Error('The backup contains an invalid habit.');
     }
+    if (value.version < 6) {
+      habit.subHabits = [];
+      habit.subHabitRecords = {};
+    } else if (!validSubHabits(habit)) {
+      throw new Error('The backup contains invalid sub-habits.');
+    }
     if (legacyRatings && tracking === 'rating') habit.ratingRange = { ...defaultRatingRange };
     ids.add(habit.id);
   }
@@ -137,6 +161,6 @@ export function parseData(raw) {
   if (legacyGroups) {
     for (const habit of value.habits) habit.groupId = null;
   }
-  value.version = 5;
+  value.version = 6;
   return value;
 }

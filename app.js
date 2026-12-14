@@ -1,6 +1,6 @@
 import {
   storageKey, emptyData, parseData, dateKey, fromKey, addDays, periodDays, movePeriod, summarize, summarizeRatings,
-  defaultRatingRange, validRatingRange, ratingInRange
+  defaultRatingRange, validRatingRange, ratingInRange, subHabitsUnlocked
 } from './model.js';
 
 const view = document.querySelector('#view');
@@ -132,11 +132,12 @@ function renderHabits() {
     const rating = habit.tracking === 'rating';
     const label = rating ? (state === undefined ? 'Unrated' : state + ' on a scale from ' + ratingRangeLabel(habit.ratingRange)) :
       ({ done: 'Done', missed: 'Missed' }[state] ?? 'Blank');
+    const opensEntry = rating || habit.subHabits.length > 0;
     const symbol = rating ? (state ?? '·') : ({ done: '✓', missed: '×' }[state] ?? '·');
     return `<td class="${key === current ? 'today' : ''}"><button class="cell ${rating ? (state !== undefined ? 'rated' : '') : (state ?? '')}"
-      data-action="${rating ? 'rate' : 'cycle'}" data-id="${escapeText(habit.id)}" data-date="${key}"
+      data-action="${opensEntry ? 'daily-entry' : 'cycle'}" data-id="${escapeText(habit.id)}" data-date="${key}"
       aria-label="${escapeText(habit.name + ', ' + longDate(key) + ': ' + label)}"
-      ${rating ? 'aria-haspopup="dialog"' : ''}>${symbol}</button></td>`;
+      ${opensEntry ? 'aria-haspopup="dialog"' : ''}>${symbol}</button></td>`;
   };
   const rows = habitSections(habits).filter(section => section.habits.length).map(section => `
     <tbody>
@@ -380,6 +381,13 @@ function swapNeighbors(items, item, neighbor) {
   [items[from], items[to]] = [items[to], items[from]];
 }
 
+function subHabitField({ id, name }) {
+  return `<div class="sub-habit-field">
+    <input name="sub-habit" data-id="${escapeText(id)}" value="${escapeText(name)}" aria-label="Sub-habit name" required>
+    <button type="button" class="secondary" data-action="remove-sub-habit">Remove</button>
+  </div>`;
+}
+
 function editHabit(habit, fromManager) {
   openDialog(habit ? 'Edit habit' : 'New habit', `
     <form id="habit-form" data-id="${escapeText(habit?.id || '')}" data-from-manager="${fromManager}">
@@ -400,7 +408,13 @@ function editHabit(habit, fromManager) {
         ${orderedGroups(data).map(group => `<option value="${escapeText(group.id ?? '')}"
           ${group.id === (habit?.groupId ?? null) ? 'selected' : ''}>${escapeText(group.name)}</option>`).join('')}
       </select>` : ''}
-      <div class="actions"><button class="primary" type="submit">${habit ? (data.groups.length || habit.tracking === 'rating' ? 'Save habit' : 'Save name') : 'Add habit'}</button>
+      <fieldset class="sub-habits">
+        <legend>Sub-habits</legend>
+        <div id="sub-habit-fields">${(habit?.subHabits ?? []).map(subHabitField).join('')}</div>
+        <button class="secondary" type="button" data-action="add-sub-habit">Add sub-habit</button>
+        ${habit?.subHabits.length ? '<p class="muted">Saving after removing a sub-habit also removes its recorded selections.</p>' : ''}
+      </fieldset>
+      <div class="actions"><button class="primary" type="submit">${habit ? 'Save habit' : 'Add habit'}</button>
       ${habit ? `<button class="secondary" type="button" data-action="archive" data-id="${escapeText(habit.id)}">${habit.archived ? 'Unarchive' : 'Archive'}</button>
       <button class="danger" type="button" data-action="confirm-delete" data-id="${escapeText(habit.id)}">Delete</button>` : ''}</div>
     </form>`);
@@ -414,21 +428,71 @@ function updateHabit(id, change) {
   });
 }
 
-function setRating(id, date, rating) {
+function ratingPicker(habit, date, attrs) {
+  const { min, max } = habit.ratingRange;
+  const rangeLabel = ratingRangeLabel(habit.ratingRange);
+  const count = max - min + 1;
+  return count <= 20 && min >= -999 && max <= 9999 ? `
+    <div class="rating-picker" role="group" aria-label="Choose a rating from ${rangeLabel}">
+      ${Array.from({ length: count }, (_, index) => {
+        const value = min + index;
+        return `<button class="secondary" data-action="set-rating" ${attrs} data-rating="${value}"
+          aria-pressed="${value === habit.records[date]}">${value}</button>`;
+      }).join('')}
+    </div>` : `<form id="rating-form" ${attrs}>
+      <label for="rating-value">Rating (${rangeLabel})</label>
+      <input id="rating-value" type="number" name="rating" min="${min}" max="${max}" step="1"
+        value="${habit.records[date] ?? ''}" required>
+      <button class="primary" type="submit">Save rating</button>
+    </form>`;
+}
+
+function renderDailyEntry(habit, date) {
+  const attrs = `data-id="${escapeText(habit.id)}" data-date="${date}"`;
+  const rating = habit.tracking === 'rating';
+  const state = habit.records[date];
+  const status = rating ? `${ratingPicker(habit, date, attrs)}
+    <div class="actions rating-clear"><button class="secondary" data-action="set-rating" ${attrs}
+      data-rating="">Clear rating</button></div>` : `
+    <div class="segments" role="group" aria-label="Habit status">
+      ${[['done', 'Done'], ['missed', 'Missed'], ['', 'Blank']].map(([value, label]) =>
+        `<button data-action="set-check" ${attrs} data-state="${value}"
+          aria-pressed="${value === (state ?? '')}">${label}</button>`).join('')}
+    </div>`;
+  const selected = new Set(habit.subHabitRecords[date]);
+  const checklist = subHabitsUnlocked(habit, date) ? `<fieldset class="sub-habits daily-sub-habits">
+    <legend>Sub-habits</legend>
+    ${habit.subHabits.map(item => `<label class="sub-habit-check">
+      <input type="checkbox" ${attrs} data-sub-habit="${escapeText(item.id)}" ${selected.has(item.id) ? 'checked' : ''}>
+      <span>${escapeText(item.name)}</span></label>`).join('')}
+    </fieldset>` : `<p class="muted daily-sub-habits">${rating ?
+      'Enter a score to see sub-habits.' : 'Mark this habit Done to see sub-habits.'}</p>`;
+  openDialog(escapeText(rating ? 'Rate ' + habit.name : habit.name),
+    `<p>${escapeText(longDate(date))}</p>${status}${habit.subHabits.length ? checklist : ''}`);
+}
+
+function setDailyRecord(id, date, tracking, value) {
   if (!updateHabit(id, habit => {
-    if (habit.tracking !== 'rating') return false;
-    if (rating === null) delete habit.records[date];
+    if (habit.tracking !== tracking) return false;
+    if (value === null) delete habit.records[date];
     else {
-      if (!ratingInRange(rating, habit.ratingRange)) {
+      if (tracking === 'rating' && !ratingInRange(value, habit.ratingRange)) {
         message('Enter a whole-number rating from ' + ratingRangeLabel(habit.ratingRange) + '.');
         return false;
       }
-      habit.records[date] = rating;
+      habit.records[date] = value;
     }
   })) return;
-  dialog.close();
   render({ keepScroll: true });
-  [...view.querySelectorAll('[data-action="rate"]')].find(cell =>
+  const habit = data.habits.find(item => item.id === id);
+  if (habit?.subHabits.length) {
+    renderDailyEntry(habit, date);
+    (dialog.querySelector('[aria-pressed="true"]') ?? dialog.querySelector('#rating-value') ??
+      dialog.querySelector('[data-action="close"]')).focus({ preventScroll: true });
+    return;
+  }
+  dialog.close();
+  [...view.querySelectorAll('[data-action="daily-entry"]')].find(cell =>
     cell.dataset.id === id && cell.dataset.date === date)?.focus({ preventScroll: true });
 }
 
@@ -509,33 +573,29 @@ document.body.addEventListener('click', async event => {
     case 'delete':
       if (updateHabit(id, (habit, next) => { next.habits.splice(next.habits.indexOf(habit), 1); })) dialog.close();
       break;
-    case 'rate': {
-      const habit = data.habits.find(item => item.id === id);
-      if (habit?.tracking !== 'rating') return;
-      const { min, max } = habit.ratingRange;
-      const rangeLabel = ratingRangeLabel(habit.ratingRange);
-      const attrs = `data-id="${escapeText(id)}" data-date="${date}"`;
-      const count = max - min + 1;
-      const picker = count <= 20 && min >= -999 && max <= 9999 ? `
-        <div class="rating-picker" role="group" aria-label="Choose a rating from ${rangeLabel}">
-          ${Array.from({ length: count }, (_, index) => {
-            const value = min + index;
-            return `<button class="secondary" data-action="set-rating" ${attrs} data-rating="${value}"
-              aria-pressed="${value === habit.records[date]}">${value}</button>`;
-          }).join('')}
-        </div>` : `<form id="rating-form" ${attrs}>
-          <label for="rating-value">Rating (${rangeLabel})</label>
-          <input id="rating-value" type="number" name="rating" min="${min}" max="${max}" step="1"
-            value="${habit.records[date] ?? ''}" required>
-          <button class="primary" type="submit">Save rating</button>
-        </form>`;
-      openDialog('Rate ' + escapeText(habit.name), `<p>${escapeText(longDate(date))}</p>${picker}
-        <div class="actions rating-clear"><button class="secondary" data-action="set-rating" ${attrs}
-          data-rating="">Clear rating</button></div>`);
+    case 'add-sub-habit': {
+      const fields = dialog.querySelector('#sub-habit-fields');
+      fields.insertAdjacentHTML('beforeend', subHabitField({ id: crypto.randomUUID(), name: '' }));
+      fields.lastElementChild.querySelector('input').focus();
       return;
     }
+    case 'remove-sub-habit': {
+      const row = button.closest('.sub-habit-field');
+      const next = row.nextElementSibling ?? row.previousElementSibling;
+      row.remove();
+      (next?.querySelector('input') ?? dialog.querySelector('[data-action="add-sub-habit"]')).focus();
+      return;
+    }
+    case 'daily-entry': {
+      const habit = data.habits.find(item => item.id === id);
+      if (habit) renderDailyEntry(habit, date);
+      return;
+    }
+    case 'set-check':
+      setDailyRecord(id, date, 'check', button.dataset.state || null);
+      return;
     case 'set-rating':
-      setRating(id, date, button.dataset.rating === '' ? null : Number(button.dataset.rating));
+      setDailyRecord(id, date, 'rating', button.dataset.rating === '' ? null : Number(button.dataset.rating));
       return;
     case 'cycle':
       if (updateHabit(id, habit => {
@@ -617,13 +677,20 @@ dialog.addEventListener('submit', event => {
   const form = event.target;
   const fields = new FormData(form);
   if (form.id === 'rating-form') {
-    setRating(form.dataset.id, form.dataset.date, Number(fields.get('rating')));
+    setDailyRecord(form.dataset.id, form.dataset.date, 'rating', Number(fields.get('rating')));
     return;
   }
   const name = fields.get('name').trim();
   if (!name) { form.querySelector('input').focus(); return; }
   const id = form.dataset.id;
   const groupForm = form.id === 'group-form';
+  const subHabits = [...form.querySelectorAll('[name="sub-habit"]')].map(input => ({
+    id: input.dataset.id, name: input.value.trim()
+  }));
+  if (subHabits.some(item => !item.name)) {
+    message('Give each sub-habit a name or remove it.');
+    return;
+  }
   const ok = save(next => {
     if (groupForm) {
       if (!id) next.groups.push({ id: crypto.randomUUID(), name });
@@ -636,7 +703,7 @@ dialog.addEventListener('submit', event => {
     const groupId = next.groups.find(group => group.id === fields.get('group'))?.id ?? null;
     if (!id) {
       const tracking = fields.get('tracking');
-      const habit = { id: crypto.randomUUID(), name, groupId, tracking, archived: false, records: {} };
+      const habit = { id: crypto.randomUUID(), name, groupId, tracking, archived: false, records: {}, subHabits, subHabitRecords: {} };
       if (tracking === 'rating') habit.ratingRange = { ...defaultRatingRange };
       next.habits.push(habit);
       return;
@@ -659,6 +726,13 @@ dialog.addEventListener('submit', event => {
       habit.ratingRange = range;
     }
     habit.name = name;
+    habit.subHabits = subHabits;
+    const retainedIds = new Set(subHabits.map(item => item.id));
+    for (const [date, selected] of Object.entries(habit.subHabitRecords)) {
+      const retained = selected.filter(id => retainedIds.has(id));
+      if (retained.length) habit.subHabitRecords[date] = retained;
+      else delete habit.subHabitRecords[date];
+    }
     if (habit.groupId !== groupId && fields.has('group')) {
       habit.groupId = groupId;
       next.habits.splice(next.habits.indexOf(habit), 1);
@@ -670,6 +744,23 @@ dialog.addEventListener('submit', event => {
     else dialog.close();
     render({ keepScroll: true });
   }
+});
+
+dialog.addEventListener('change', event => {
+  const input = event.target;
+  const { id, date, subHabit } = input.dataset;
+  if (!subHabit) return;
+  if (!updateHabit(id, habit => {
+    if (!subHabitsUnlocked(habit, date) || !habit.subHabits.some(item => item.id === subHabit)) {
+      message('Reopen this entry to see the current sub-habits.');
+      return false;
+    }
+    const selected = new Set(habit.subHabitRecords[date]);
+    if (input.checked) selected.add(subHabit);
+    else selected.delete(subHabit);
+    if (selected.size) habit.subHabitRecords[date] = [...selected];
+    else delete habit.subHabitRecords[date];
+  })) input.checked = !input.checked;
 });
 
 view.addEventListener('input', event => {
@@ -710,7 +801,7 @@ backupInput.addEventListener('change', async () => {
     }
     delete backup.startedFresh;
     pendingBackup = backup;
-    openDialog('Restore backup?', '<p>This replaces the habits, groups, journal, notes, and appearance settings on this device.</p>' +
+    openDialog('Restore backup?', '<p>This replaces the habits, sub-habits, groups, journal, notes, and appearance settings on this device.</p>' +
       '<button class="danger" data-action="restore">Replace with backup</button>');
   } catch (error) {
     message(error instanceof SyntaxError ? 'This file is not valid JSON.' : error.message);
